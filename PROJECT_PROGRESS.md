@@ -1,0 +1,527 @@
+# PROJECT_PROGRESS.md — DocForge Offline
+
+**App Name:** DocForge Offline  
+**Platform:** Cross-Platform Flutter (Android & iOS)  
+**Constraint:** Offline-First Core (Phases 1–10 100% on-device; Phase 11 online tools strictly opt-in & internet-guarded)  
+**Current Status:** Release Ready (Android & iOS — All 11 Phases + Production Hardening + R8 ProGuard + App Icons & Native Splash Verified)
+
+---
+
+## Architecture Overview
+
+### State Management & Architecture
+- **Pattern:** Feature-First Clean Architecture (`lib/core/`, `lib/features/`) with `flutter_riverpod` (v3.3.2 `NotifierProvider`, `AsyncNotifierProvider`, `FutureProvider`, `Provider`)
+- **Providers / Controllers:**
+  - `themeModeProvider` (`lib/core/theme/theme_provider.dart`) — manages `ThemeMode` (system / light / dark)
+  - `historyDbProvider` (`lib/core/database/history_db.dart`) — singleton SQLite helper lifecycle
+  - `fileSaveServiceProvider` (`lib/core/services/file_save_service.dart`) — local file storage + SQLite logging + open/share/rename/delete actions
+  - `historySearchProvider` (`lib/features/home/providers/history_provider.dart`) — live search query filter
+  - `historyFilterProvider` (`lib/features/home/providers/history_provider.dart`) — file-type filter (`all`, `pdf`, `image`, `txt`)
+  - `historyListProvider` (`lib/features/home/providers/history_provider.dart`) — reactive list of `HistoryRecord` entries
+  - `totalStorageBytesProvider` (`lib/features/home/providers/history_provider.dart`) — aggregate local output storage bytes
+  - `documentScannerServiceProvider` (`lib/features/scanner/services/document_scanner_service.dart`) — native offline scanning, gallery import, cropping, JPG encoding, and merged PDF generation
+  - `idCardPdfServiceProvider` (`lib/features/id_card/services/id_card_pdf_service.dart`) — single A4 portrait Front+Back PDF layout builder
+  - `photoResizerServiceProvider` (`lib/features/photo_resizer/services/photo_resizer_service.dart`) — image crop presets, custom dimension resize, binary-search JPEG quality & 10% step resolution scaler
+  - `imageToPdfServiceProvider` (`lib/features/converters/services/image_to_pdf_service.dart`) — multi-image PDF generator with page size, margin, and orientation options
+  - `pdfToImageServiceProvider` (`lib/features/converters/services/pdf_to_image_service.dart`) — sequential `pdfx` high-DPI (200–300 DPI) PDF page renderer
+  - `docToPdfServiceProvider` (`lib/features/converters/services/doc_to_pdf_service.dart`) — `.txt`, `.md`, and `.csv` parser & multi-page PDF formatter
+  - `pdfToolkitServiceProvider` (`lib/features/pdf_toolkit/services/pdf_toolkit_service.dart`) — offline PDF Merge, Split/Extract, Diagonal Watermark, and E-Signature PDF composer
+  - `signatureStorageServiceProvider` (`lib/features/pdf_toolkit/services/signature_storage_service.dart`) — local reusable transparent PNG signature storage in `DocForgeSignatures/`
+  - `offlineOcrServiceProvider` (`lib/features/ocr/services/offline_ocr_service.dart`) — 100% on-device ML Kit text recognition service
+  - `appLockServiceProvider` (`lib/features/settings/services/app_lock_service.dart`) — `local_auth` Biometric / Device PIN service & SQLite settings persistence
+  - `appLockProvider` (`lib/features/settings/providers/app_lock_provider.dart`) — manages launch lock state (`AppLockGate`) and toggle preference
+  - `batchPhotoCompressorServiceProvider` (`lib/features/photo_resizer/services/batch_photo_compressor_service.dart`) — sequential multi-image compression below a target KB/MB size with folder or ZIP export
+  - `qrGeneratorServiceProvider` (`lib/features/qr_tool/services/qr_generator_service.dart`) — offline QR PNG image renderer using `qr_flutter` (`QrPainter`) + `dart:ui`
+  - `bgRemoverServiceProvider` (`lib/features/bg_remover/services/bg_remover_service.dart`) — offline ONNX Runtime cutout (`image_background_remover`) & solid-color/transparent PNG compositing
+  - `passportMakerServiceProvider` (`lib/features/passport_maker/services/passport_maker_service.dart`) — Govt Exam preset compressor & A4 portrait printable PDF / 300 DPI JPG sheet generator
+  - `pdfAdvancedServiceProvider` (`lib/features/pdf_advanced/services/pdf_advanced_service.dart`) — PDF Page Organizer, permanent pixel-flattened Redact, 2-in-1 / 4-in-1 N-Up Booklet Print, and Header/Footer/"Page X of Y" stamping
+  - `exifCleanerServiceProvider` (`lib/features/exif_cleaner/services/exif_cleaner_service.dart`) — inspects EXIF GPS/camera/timestamps (`exif`) & strips all metadata into clean JPG/PNG copies
+  - `expiryReminderServiceProvider` / `expiryRemindersListProvider` (`lib/features/reminders/services/expiry_reminder_service.dart`) — schedules offline `flutter_local_notifications` alerts 15 days & 1 day before document expiry
+  - `pdfSecurityServiceProvider` (`lib/features/pdf_security/services/pdf_security_service.dart`) — offline AES-256/AES-128 PDF password encryption & permanent unlock (`syncfusion_flutter_pdf`)
+  - `batchZipServiceProvider` (`lib/features/batch_compressor/services/batch_zip_service.dart`) — sequential 25-image compressor & `.zip` / Gallery / Downloads exporter
+  - `webpageToPdfServiceProvider` (`lib/features/online_tools/services/webpage_to_pdf_service.dart`) — online URL fetch (`http`), ad/navbar HTML reader cleaning (`html`), and multi-page PDF export
+  - `ocrTranslatorServiceProvider` (`lib/features/online_tools/services/ocr_translator_service.dart`) — online text translation (`translator` or custom REST API) + Unicode-safe Hindi/English/Regional PDF export
+  - `officeConverterServiceProvider` (`lib/features/online_tools/services/office_converter_service.dart`) — configurable Gotenberg / CloudConvert / REST converter for `.docx`, `.xlsx`, `.pptx` ↔ `.pdf`
+  - `exportSettingsProvider` (`lib/core/services/export_settings_provider.dart`) — persists global Phone Gallery auto-save & Public Downloads/Files export preferences in SQLite `app_settings`
+
+### Navigation & Routes
+| Route Name | Screen / Target | Phase | Status |
+|---|---|---|---|
+| `/` (`AppRoutes.home`) | `MainShellScreen` (Dashboard + Tools tabs) | Phase 1 | Active |
+| `/tools` (`AppRoutes.tools`) | `ToolsScreen` | Phase 1 | Active |
+| `/tools/document-scanner` | `DocumentScannerScreen` (Smart Multi-Page Scanner) | Phase 2 | Active |
+| `/tools/id-card-maker` | `IdCardMakerScreen` (ID Card Front+Back) | Phase 2 | Active |
+| `/tools/photo-resizer` | `PhotoResizerScreen` (KB/MB Photo Resizer & Cropper) | Phase 3 | Active |
+| `/tools/image-to-pdf` | `ImageToPdfScreen` (Images to PDF) | Phase 4 | Active |
+| `/tools/pdf-to-image` | `PdfToImageScreen` (PDF to High-DPI Images) | Phase 4 | Active |
+| `/tools/doc-to-pdf` | `DocToPdfScreen` (Text/CSV/MD to PDF) | Phase 4 | Active |
+| `/tools/pdf-merge` | `PdfMergeScreen` (Merge 2+ PDFs with reorder) | Phase 5 | Active |
+| `/tools/pdf-split` | `PdfSplitScreen` (Split & Extract Pages) | Phase 5 | Active |
+| `/tools/pdf-compress` | `ToolPlaceholderScreen` (Compress PDF — future optional) | Phase 5 | Placeholder |
+| `/tools/pdf-security` | `PdfSecurityScreen` (Lock / Unlock PDF) | Phase 9 | Active |
+| `/tools/pdf-watermark` | `PdfSignWatermarkScreen` (Watermark PDF) | Phase 5 | Active |
+| `/tools/pdf-esign` | `PdfSignWatermarkScreen` (E-Sign PDF) | Phase 5 | Active |
+| `/tools/offline-ocr` | `OfflineOcrScreen` (Offline OCR Image → Text) | Phase 6 | Active |
+| `/settings/app-lock` | `AppLockSettingsScreen` (Biometric & Device PIN Lock) | Phase 6 | Active |
+| `/settings/about-privacy` | `AboutPrivacyScreen` (About, Offline Guarantee & Privacy) | Release Prep | Active |
+| `/tools/batch-photo-compress` | `BatchPhotoCompressorScreen` (Batch Photo Compressor) | Utilities | Active |
+| `/tools/qr-barcode` | `QrBarcodeScreen` (Offline QR & Barcode Tool) | Utilities | Active |
+| `/tools/bg-remover` | `BgRemoverScreen` (Offline BG Remover) | Utilities | Active |
+| `/tools/passport-maker` | `PassportMakerScreen` (Passport A4 Sheet & Govt Presets) | Utilities | Active |
+| `/tools/pdf-organizer` | `PdfOrganizerScreen` (Rotate, Delete & Reorder Pages) | Phase 8 | Active |
+| `/tools/pdf-redact` | `SensitiveRedactScreen` (Permanent Blackout Redact Tool) | Phase 8 | Active |
+| `/tools/pdf-booklet` | `BookletNupScreen` (2-in-1 & 4-in-1 Booklet Print N-Up) | Phase 8 | Active |
+| `/tools/pdf-header-footer` | `PdfHeaderFooterScreen` (Header, Footer & Page X of Y) | Phase 8 | Active |
+| `/tools/exif-cleaner` | `ExifCleanerScreen` (EXIF Viewer & Privacy Cleaner) | Phase 10 | Active |
+| `/tools/expiry-reminders` | `ExpiryRemindersScreen` (Document Expiry Reminders) | Phase 10 | Active |
+| `/tools/batch-compressor` | `BatchCompressorScreen` (Batch Compressor & Zipper up to 25 photos) | Phase 9 | Active |
+| `/tools/webpage-pdf` | `WebpagePdfScreen` (Webpage URL → Clean PDF • Online) | Phase 11 | Active |
+| `/tools/ocr-translator` | `OcrTranslatorScreen` (OCR Text Translator • Online) | Phase 11 | Active |
+| `/tools/office-converter` | `OfficeConverterScreen` (DOCX/XLSX/PPTX ↔ PDF • Online) | Phase 11 | Active |
+
+### Local Database (SQLite)
+- **DB File / Version:** `docforge_offline.db` (Version `3`) via `sqflite`
+- **Table `history_files`:**
+  - `id` (`INTEGER PRIMARY KEY AUTOINCREMENT`)
+  - `title` (`TEXT NOT NULL`)
+  - `filePath` (`TEXT NOT NULL`)
+  - `fileType` (`TEXT NOT NULL`)
+  - `sizeBytes` (`INTEGER NOT NULL`)
+  - `toolName` (`TEXT NOT NULL`)
+  - `createdAt` (`TEXT NOT NULL`, ISO-8601, indexed `idx_history_created_at DESC`)
+- **Table `app_settings` (added in v2):**
+  - `key` (`TEXT PRIMARY KEY`)
+  - `value` (`TEXT NOT NULL`) — persists `app_lock_enabled` locally
+- **Table `document_reminders` (added in v3):**
+  - `id` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `historyId` (`INTEGER NOT NULL UNIQUE`), `documentTitle`, `category`, `expiryDate`, `notify15Days`, `notify1Day`, `createdAt`
+- **Output Directory:** `<ApplicationDocumentsDirectory>/DocForgeOutputs/` managed by `FileSaveService`
+
+### Packages Used (`pubspec.yaml`)
+- `flutter_riverpod: ^3.3.2`
+- `sqflite: ^2.4.2`
+- `path_provider: ^2.1.5`
+- `path: ^1.9.1`
+- `open_filex: ^5.0.0`
+- `share_plus: ^12.0.2`
+- `file_picker: ^11.0.3`
+- `image_picker: ^1.2.2`
+- `cunning_document_scanner: ^3.1.0`
+- `image_cropper: ^12.2.1`
+- `flutter_image_compress: ^2.5.1`
+- `image: ">=4.5.0 <4.10.0"` (resolved `4.9.2` to align with `archive 4.0.9`)
+- `pdf: ^3.12.0`
+- `printing: ^5.14.3`
+- `pdfx: ^2.11.1`
+- `google_mlkit_text_recognition: ^0.16.0`
+- `signature: ^6.4.0`
+- `local_auth: ^3.0.1`
+- `permission_handler: ^12.0.1` (resolved `12.0.3` + `permission_handler_android 13.0.1` for AGP 8.9.1 compatibility)
+- `gal: ^2.3.3`
+- `archive: ^4.0.9`
+- `mobile_scanner: ^7.5.0`
+- `qr_flutter: ^4.1.0`
+- `connectivity_plus: ^7.3.1`
+- `app_settings: ^5.2.0` (CocoaPods + Android Settings panel compatible)
+- `image_background_remover: ^2.0.1` (`flutter_onnxruntime 1.10.0`, iOS 16.0+)
+- `exif: ^3.3.0`
+- `flutter_local_notifications: ^20.1.0`
+- `timezone: ^0.10.1`
+- `syncfusion_flutter_pdf: ^33.2.13`
+- `http: ^1.6.0` (Phase 11 `online_tools` only)
+- `html: ^0.15.7`
+- `translator: ^1.0.4+1`
+- Dev tools: `flutter_launcher_icons: ^0.14.3` (`0.14.4`), `flutter_native_splash: ^2.4.4` (`2.4.7`)
+
+### Platform Permissions Log (Android & iOS)
+- **Android (`android/app/src/main/AndroidManifest.xml` & `android/app/build.gradle.kts`):**
+  - `minSdk = 24`, `MainActivity` extends `FlutterFragmentActivity` (required for `local_auth`)
+  - App label: `DocForge Offline` (Phases 1–10 100% offline; `INTERNET` added strictly for `requireInternet`-gated Phase 11 Online Tools)
+  - Permissions: `INTERNET`, `CAMERA`, `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE` (maxSdk 29), `USE_BIOMETRIC`, `USE_FINGERPRINT`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`
+  - Activity / Receivers: `com.yalantis.ucrop.UCropActivity`, `ScheduledNotificationReceiver`, `ScheduledNotificationBootReceiver`
+  - Gradle: `isCoreLibraryDesugaringEnabled = true` (`desugar_jdk_libs:2.1.4`), `multiDexEnabled = true`, Java 17
+  - `<queries>` for `PROCESS_TEXT` and `IMAGE_CAPTURE`
+- **iOS (`ios/Runner/Info.plist`, `ios/Podfile`, `ios/Runner.xcodeproj/project.pbxproj`):**
+  - `CFBundleDisplayName`: `DocForge Offline`
+  - `Podfile`: `platform :ios, '16.0'` (updated from `15.0` for `flutter_onnxruntime` / `image_background_remover`, with `IPHONEOS_DEPLOYMENT_TARGET = 16.0` and `GCC_PREPROCESSOR_DEFINITIONS` for `PERMISSION_CAMERA=1`, `PERMISSION_PHOTOS=1`, `PERMISSION_PHOTOS_ADD_ONLY=1`)
+  - Usage descriptions: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`, `NSFaceIDUsageDescription`
+
+---
+
+## Development Phases & Checklist
+
+### Phase 1: Base Setup, Theme, SQLite History DB & Home Dashboard
+- [x] Project structure setup (`core/`, `features/`, Feature-First Clean Architecture)
+- [x] App theme (Light & Dark Material 3 theme with Indigo/Slate palette)
+- [x] Navigation & routing configuration (`AppRoutes`, `AppRouter`, `MainShellScreen`)
+- [x] SQLite local history database setup (`HistoryDb` & `HistoryRecord`)
+- [x] Local file storage manager (`FileSaveService` saving outputs to app storage & logging to SQLite)
+- [x] Home Dashboard UI (Search bar, Quick Actions, Recent Files with Open/Share/Rename/Delete)
+- [x] Categorized Tools Grid (`ToolsScreen`) & placeholder screens (`ToolPlaceholderScreen`) for Phases 2–6
+- [x] Android & iOS native configuration (`AndroidManifest.xml`, `build.gradle.kts`, `Info.plist`, `Podfile`)
+
+**Completed Files:**
+- `pubspec.yaml`
+- `lib/main.dart`
+- `lib/core/theme/app_colors.dart`
+- `lib/core/theme/app_theme.dart`
+- `lib/core/theme/theme_provider.dart`
+- `lib/core/utils/formatters.dart`
+- `lib/core/database/history_db.dart`
+- `lib/core/services/file_save_service.dart`
+- `lib/core/router/app_routes.dart`
+- `lib/core/router/app_router.dart`
+- `lib/features/home/providers/history_provider.dart`
+- `lib/features/home/presentation/home_dashboard_screen.dart`
+- `lib/features/home/presentation/main_shell_screen.dart`
+- `lib/features/tools/domain/tool_definition.dart`
+- `lib/features/tools/presentation/tools_screen.dart`
+- `lib/features/tools/presentation/tool_placeholder_screen.dart`
+- `test/widget_test.dart`
+- `android/app/src/main/AndroidManifest.xml`
+- `android/app/build.gradle.kts`
+- `ios/Runner/Info.plist`
+- `ios/Podfile`
+- `ios/Runner.xcodeproj/project.pbxproj`
+
+**Routes Added:** `/`, `/tools`, and all 14 tool routes (`/tools/*`, `/settings/app-lock`)  
+**Packages Used:** All 18 cross-platform packages listed in `Packages Used` above  
+**Status:** Complete (`flutter analyze` clean, 3/3 tests passing)
+
+---
+
+### Phase 2: Document Scanner & ID Card (Front+Back) Maker
+- [x] Camera & gallery image acquisition (Android & iOS permissions configured)
+- [x] Document edge detection / perspective crop (`cunning_document_scanner` + `image_cropper`)
+- [x] Multi-page scan session support (reorder, delete, crop, rename, export to merged PDF or individual JPGs)
+- [x] ID Card (Front + Back) Maker workflow (two slots with camera scan & gallery+crop)
+- [x] Single-page A4 portrait composite layout with thin border, spacing, and live `printing` `PdfPreview`
+- [x] Save output locally via `FileSaveService` & record entry in SQLite history DB
+
+**Completed Files:**
+- `lib/features/scanner/services/document_scanner_service.dart`
+- `lib/features/scanner/presentation/document_scanner_screen.dart`
+- `lib/features/id_card/services/id_card_pdf_service.dart`
+- `lib/features/id_card/presentation/id_card_maker_screen.dart`
+- `lib/core/router/app_router.dart` (wired `/tools/document-scanner` and `/tools/id-card-maker`)
+- `lib/features/tools/domain/tool_definition.dart` (marked Phase 2 tools `isReady: true`)
+- `test/phase2_test.dart`
+- `pubspec.yaml` (`image: ">=4.5.0 <4.10.0"` compatibility alignment)
+
+**Routes Added / Activated:** `/tools/document-scanner`, `/tools/id-card-maker`  
+**Packages Used:** `cunning_document_scanner`, `image_picker`, `image_cropper`, `image`, `pdf`, `printing`, `path_provider`, `path`, `flutter_riverpod`  
+**Status:** Complete (`flutter analyze` clean, 7/7 tests passing)
+
+---
+
+### Phase 3: Exact KB/MB Target Photo Cropper & Resizer
+- [x] Image picker (Camera & Gallery) & interactive `image_cropper` with Free, Square (1:1), Passport (3.5:4.5), Signature (3:1), and A4 presets
+- [x] Dimension resizer (Width × Height in px with Aspect Ratio lock toggle)
+- [x] Exact KB / MB target size compressor (binary search JPEG quality `95..10`, plus iterative 10% resolution downscaling when quality `12` exceeds target)
+- [x] Quick target size chips (`20 KB`, `50 KB`, `100 KB`, `200 KB`, `1 MB`, `2 MB`), JPG/PNG format selector, and live Before vs After comparison
+- [x] Save output locally to app storage/device & record entry in SQLite history DB via `FileSaveService`
+
+**Completed Files:**
+- `lib/features/photo_resizer/services/photo_resizer_service.dart`
+- `lib/features/photo_resizer/presentation/photo_resizer_screen.dart`
+- `lib/core/router/app_router.dart` (wired `/tools/photo-resizer`)
+- `lib/features/tools/domain/tool_definition.dart` (marked `photo_resizer` `isReady: true`)
+- `test/phase3_test.dart`
+
+**Routes Added / Activated:** `/tools/photo-resizer`  
+**Packages Used:** `image_picker`, `image_cropper`, `flutter_image_compress`, `image`, `file_picker`, `share_plus`, `path_provider`, `path`, `flutter_riverpod`  
+**Status:** Complete (`flutter analyze` clean, 11/11 tests passing)
+
+---
+
+### Phase 4: Image <-> PDF & Text/CSV/Markdown -> PDF Converters
+- [x] Images -> PDF converter (multi-image selection, drag-and-drop reorder, A4/Letter/Fit to Image, None/Small/Normal margins, Portrait/Landscape)
+- [x] PDF -> Images converter (render selected or all PDF pages at 200–300 DPI via `pdfx` to JPG/PNG)
+- [x] Text (`.txt`) -> PDF converter (typography, margins, multi-page pagination & page numbers)
+- [x] CSV (`.csv`) -> PDF converter (RFC-4180 parser, styled header & zebra data tables, auto-landscape for wide tables)
+- [x] Markdown (`.md`) -> PDF converter (headings, bold/italic/code, lists, blockquotes, code blocks, pipe tables)
+- [x] Save all outputs locally via `FileSaveService` & record entries in SQLite history DB
+
+**Completed Files:**
+- `lib/features/converters/services/image_to_pdf_service.dart`
+- `lib/features/converters/presentation/image_to_pdf_screen.dart`
+- `lib/features/converters/services/pdf_to_image_service.dart`
+- `lib/features/converters/presentation/pdf_to_image_screen.dart`
+- `lib/features/converters/services/doc_to_pdf_service.dart`
+- `lib/features/converters/presentation/doc_to_pdf_screen.dart`
+- `lib/core/router/app_router.dart` (wired `/tools/image-to-pdf`, `/tools/pdf-to-image`, `/tools/doc-to-pdf`)
+- `lib/features/tools/domain/tool_definition.dart` (marked Phase 4 tools `isReady: true`)
+- `test/phase4_test.dart`
+
+**Routes Added / Activated:** `/tools/image-to-pdf`, `/tools/pdf-to-image`, `/tools/doc-to-pdf`  
+**Packages Used:** `image_picker`, `file_picker`, `image`, `pdf`, `printing`, `pdfx`, `path`, `flutter_riverpod`  
+**Status:** Complete (`flutter analyze` clean, 15/15 tests passing)
+
+---
+
+### Phase 5: PDF Toolkit (Merge, Split, Compress, Lock/Unlock, Watermark & E-Sign)
+- [x] PDF Merge (pick 2+ PDFs, reorder, combine all pages into one PDF)
+- [x] PDF Split / Extract Pages (page thumbnails + custom range parser e.g. `1, 3, 5-8` + Odd/Even/All)
+- [ ] PDF Compress (on-device image downsampling / stream optimization with size comparison — optional future addition)
+- [ ] PDF Lock & Unlock (add password protection / decrypt password-protected PDFs locally — optional future addition)
+- [x] PDF Watermark (diagonal text watermark with opacity, font size, color, tiled/centered & page scope)
+- [x] PDF E-Sign (draw signature pad via `signature`, save reusable transparent PNGs, drag-and-drop placement & resize on any page)
+- [x] Save outputs locally via `FileSaveService` & record entries in SQLite history DB
+
+**Completed Files:**
+- `lib/features/pdf_toolkit/services/signature_storage_service.dart`
+- `lib/features/pdf_toolkit/services/pdf_toolkit_service.dart`
+- `lib/features/pdf_toolkit/presentation/pdf_merge_screen.dart`
+- `lib/features/pdf_toolkit/presentation/pdf_split_screen.dart`
+- `lib/features/pdf_toolkit/presentation/pdf_sign_watermark_screen.dart`
+- `lib/core/router/app_router.dart` (wired `/tools/pdf-merge`, `/tools/pdf-split`, `/tools/pdf-watermark`, `/tools/pdf-esign`)
+- `lib/features/tools/domain/tool_definition.dart` (marked `pdf_merge`, `pdf_split`, `pdf_watermark`, `pdf_esign` `isReady: true`)
+- `test/phase5_test.dart`
+
+**Routes Added / Activated:** `/tools/pdf-merge`, `/tools/pdf-split`, `/tools/pdf-watermark`, `/tools/pdf-esign`  
+**Packages Used:** `file_picker`, `pdf`, `pdfx`, `signature`, `image`, `path_provider`, `path`, `flutter_riverpod`  
+**Status:** Complete for requested Phase 5 features (`flutter analyze` clean, 19/19 tests passing)
+
+---
+
+### Phase 6: Offline OCR (Image to Text) & Biometric/PIN App Lock
+- [x] Offline OCR engine integration (`google_mlkit_text_recognition`, 100% on-device from Scan/Camera/Gallery)
+- [x] OCR results editor (multi-script support, editable text, copy to clipboard, export as `.txt` or `.pdf` via `FileSaveService`)
+- [x] App Lock security settings (`local_auth` Biometrics + Device PIN toggle persisted in SQLite `app_settings`)
+- [x] Biometric & Device PIN authentication (`FlutterFragmentActivity` on Android, `NSFaceIDUsageDescription` on iOS)
+- [x] Lock screen gate on app launch (`AppLockGate` wired in `DocForgeApp.builder`)
+- [x] Final route & offline audit (`flutter analyze` 0 issues, 23/23 tests passing, zero network calls or `INTERNET` permission)
+
+**Completed Files:**
+- `lib/features/ocr/services/offline_ocr_service.dart`
+- `lib/features/ocr/presentation/offline_ocr_screen.dart`
+- `lib/features/settings/services/app_lock_service.dart`
+- `lib/features/settings/providers/app_lock_provider.dart`
+- `lib/features/settings/presentation/app_lock_gate.dart`
+- `lib/features/settings/presentation/app_lock_settings_screen.dart`
+- `lib/core/database/history_db.dart` (upgraded to v2 with `app_settings` table)
+- `lib/main.dart` (wired `AppLockGate`)
+- `lib/core/router/app_router.dart` (wired `/tools/offline-ocr` and `/settings/app-lock`)
+- `lib/features/tools/domain/tool_definition.dart` (marked `offline_ocr` and `app_lock` `isReady: true`)
+- `android/app/src/main/kotlin/com/offlineerp/offlineerp/MainActivity.kt` (`FlutterFragmentActivity`)
+- `test/phase6_test.dart`
+
+**Routes Added / Activated:** `/tools/offline-ocr`, `/settings/app-lock`  
+**Packages Used:** `google_mlkit_text_recognition`, `cunning_document_scanner`, `image_picker`, `local_auth`, `sqflite`, `pdf`, `path_provider`, `path`, `flutter_riverpod`  
+**Status:** Complete (`flutter analyze` clean, 23/23 tests passing — 100% Complete)
+
+---
+
+## Change & Session Log
+
+| Date | Phase | Summary of Changes | Files Modified |
+|---|---|---|---|
+| 2026-11-30 | Setup | Initialized `AGENT_RULES.md` and `PROJECT_PROGRESS.md` | `AGENT_RULES.md`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 1 | Added 18 offline packages; built Material 3 Indigo/Slate theme, SQLite `HistoryDb`, `FileSaveService`, Home Dashboard, Tools Grid, tool placeholders, routing, and Android/iOS native configs | `pubspec.yaml`, `lib/main.dart`, `lib/core/**`, `lib/features/**`, `test/widget_test.dart`, `android/app/**`, `ios/**`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 2 | Implemented multi-page Smart Document Scanner (`cunning_document_scanner`, reorder/delete/rename, PDF & JPG export) and ID Card Front+Back Maker (A4 portrait layout + live `printing` `PdfPreview`), wired Phase 2 routes, and aligned `image` (`4.9.2`) with `archive 4.0.9` | `lib/features/scanner/**`, `lib/features/id_card/**`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `pubspec.yaml`, `test/phase2_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 3 | Built Exact KB/MB Photo Cropper & Resizer (Camera/Gallery, Free/Square/Passport/Signature/A4 crop presets, JPG/PNG output, W×H aspect lock, binary-search JPEG quality + 10% resolution downscaling, Before/After metrics, `FileSaveService` logging) and wired `/tools/photo-resizer` | `lib/features/photo_resizer/**`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase3_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 4 | Built Image→PDF (drag reorder, page size/margin/orientation), PDF→Images (200–300 DPI `pdfx` rendering, page selection grid), and Text/Markdown/CSV→PDF (formatted tables & multi-page typography), wired Phase 4 routes, and logged all outputs via `FileSaveService` | `lib/features/converters/**`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase4_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 5 | Built PDF Toolkit: Merge 2+ PDFs, Split/Extract Pages with thumbnails & range parser, reusable transparent PNG Signature Pad (`signature`), and interactive E-Sign & Diagonal Watermark PDF editor; wired routes & logged via `FileSaveService` | `lib/features/pdf_toolkit/**`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase5_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 6 | Built Offline OCR (`google_mlkit_text_recognition`, edit/copy/`.txt`/`.pdf` export), Offline Biometric/Device PIN App Lock (`local_auth`, `AppLockGate`, `FlutterFragmentActivity`, SQLite `app_settings` v2), completed final route & offline audit | `lib/features/ocr/**`, `lib/features/settings/**`, `lib/core/database/history_db.dart`, `lib/main.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `android/.../MainActivity.kt`, `test/phase6_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Hardening | Production-readiness pass: sequential streamed PDF→Image & Image→PDF isolate downsampling (OOM prevention), deterministic `ProgressOverlay` indicators, Android 13–15 & iOS `PermissionService` with "Open App Settings", direct Photos Gallery (`gal`) & Downloads/Files export, `PdfErrorHelper` corrupt/locked PDF validation, and illustrated `EmptyStateView` | `pubspec.yaml`, `ios/Podfile`, `lib/core/services/**`, `lib/core/utils/pdf_error_helper.dart`, `lib/core/widgets/**`, `lib/features/**`, `test/hardening_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Utilities | Added Batch Photo Compressor (multi-image sequential KB/MB target compression into folder or `archive` ZIP + gallery option) and Offline QR & Barcode Tool (`mobile_scanner` camera/gallery scan + `qr_flutter` PNG generator & export), wired into Tools Grid and `FileSaveService` | `pubspec.yaml`, `lib/features/photo_resizer/**`, `lib/features/qr_tool/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/utilities_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Build Fix | Pinned `permission_handler: ^12.0.1` (resolving `permission_handler_android 13.0.1`) to avoid AGP 9.0.1 `kotlin { compilerOptions }` DSL incompatibility on AGP 8.9.1; verified `flutter build apk --debug` succeeds | `pubspec.yaml`, `pubspec.lock`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Passport / BG / Guard | Added Smart Connectivity Guard (`network_guard.dart` with `connectivity_plus` & `app_settings`), 100% Offline ONNX Photo Background Remover (`image_background_remover`), and Passport A4 Printable Sheet (6/8/12/20 copies + cut guides) & Indian Govt Exam Presets (SSC/UPSC/IBPS, PAN, 4×6); bumped iOS deployment target to `16.0` for ONNX Runtime | `pubspec.yaml`, `ios/Podfile`, `ios/Runner.xcodeproj/project.pbxproj`, `lib/core/utils/network_guard.dart`, `lib/features/bg_remover/**`, `lib/features/passport_maker/**`, `lib/core/router/**`, `lib/features/tools/domain/tool_definition.dart`, `test/phase7_features_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 8 | Built Advanced PDF Studio (`lib/features/pdf_advanced/`): PDF Page Organizer (rotate 90°/180°/270°, delete & drag-drop reorder via `pdfx`), Permanent Blackout Redact tool (flattened PDF/JPG pixel burning so hidden text cannot be copied), 2-in-1 & 4-in-1 A4 Booklet Print N-Up layout, and Header/Footer/"Page X of Y" stamping; wired routes & Tools Grid + `FileSaveService` logging | `lib/features/pdf_advanced/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase8_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 10 | Extended `qr_tool` with UPI Payment QR (`upi://pay?pa=...&pn=...&am=...&cu=INR`), structured Wi-Fi / vCard / Text builders & scan Open/Share; built EXIF Metadata Viewer & 1-tap Privacy Cleaner (`lib/features/exif_cleaner/` with `exif`); built SQLite v3 Document Expiry Reminders (`lib/features/reminders/` with `flutter_local_notifications` 15d & 1d alerts + Android desugaring) & wired into Home Dashboard | `pubspec.yaml`, `android/app/**`, `lib/core/database/history_db.dart`, `lib/features/qr_tool/**`, `lib/features/exif_cleaner/**`, `lib/features/reminders/**`, `lib/features/home/presentation/home_dashboard_screen.dart`, `lib/core/router/**`, `lib/features/tools/domain/tool_definition.dart`, `test/phase10_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 9 | Built PDF Password Protector & Unlocker (`lib/features/pdf_security/` with `syncfusion_flutter_pdf`, AES-256/AES-128 encryption & permanent password-free unlock) and Phase 9 Batch Photo Compressor & Zipper (`lib/features/batch_compressor/` enforcing 25-image batch limit, 50/100/200/500 KB/1 MB presets, sequential progress bar `"Compressing X of Y..."`, Gallery/Downloads or `.zip` export); activated `/tools/pdf-security` and wired `/tools/batch-compressor` | `pubspec.yaml`, `lib/features/pdf_security/**`, `lib/features/batch_compressor/**`, `lib/core/router/**`, `lib/features/tools/domain/tool_definition.dart`, `test/phase9_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 11 | Built internet-guarded Online Tools (`lib/features/online_tools/`, all gated via `requireInternet(context)`): Webpage URL to Clean Reader PDF (`http` + `html`), OCR Text Translator for Hindi/English/Regional + Unicode PDF export (`translator` / custom REST + linked from `OfflineOcrScreen`), and Universal Office Converter (`DOCX`/`XLSX`/`PPTX` ↔ `PDF` via configurable Gotenberg / CloudConvert / REST API); added Phase 11 exception note to `AGENT_RULES.md` + `INTERNET` permission | `pubspec.yaml`, `AGENT_RULES.md`, `android/app/src/main/AndroidManifest.xml`, `lib/features/online_tools/**`, `lib/features/ocr/presentation/offline_ocr_screen.dart`, `lib/core/router/**`, `lib/features/tools/domain/tool_definition.dart`, `test/phase11_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Production Hardening Audit | Completed full cross-phase hardening across Phases 1–11: tightened sequential bitmap caps & immediate `page.close()`/`uiImage.dispose()` cleanup (`pdf_to_image_service.dart`, `pdf_toolkit_service.dart`, `qr_generator_service.dart`, `batch_photo_compressor_service.dart`); added global `exportSettingsProvider` Gallery Auto-Save & Public Downloads export toggle (`FileSaveService`, Home AppBar quick toggle, Settings card); added missing-file History cleanup prompt (`isMissingFile`), `PdfErrorHelper.validatePdfFile` checks in `PdfToolkitService`, and `PermissionService.handleCameraError` Open App Settings prompts across scanner/ID card/OCR screens | `lib/core/services/export_settings_provider.dart`, `lib/core/services/file_save_service.dart`, `lib/core/services/permission_service.dart`, `lib/features/settings/presentation/app_lock_settings_screen.dart`, `lib/features/home/presentation/home_dashboard_screen.dart`, `lib/features/converters/services/pdf_to_image_service.dart`, `lib/features/pdf_toolkit/services/pdf_toolkit_service.dart`, `lib/features/qr_tool/services/qr_generator_service.dart`, `lib/features/photo_resizer/services/batch_photo_compressor_service.dart`, `lib/features/bg_remover/presentation/bg_remover_screen.dart`, `lib/features/exif_cleaner/presentation/exif_cleaner_screen.dart`, `lib/features/scanner/presentation/document_scanner_screen.dart`, `lib/features/id_card/presentation/id_card_maker_screen.dart`, `lib/features/ocr/presentation/offline_ocr_screen.dart`, `test/phase12_audit_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Release Readiness (Android & iOS) | Configured `flutter_launcher_icons` & `flutter_native_splash` with generated Indigo/Slate placeholder PNGs + `assets/branding/README.md` instructions; built `AboutPrivacyScreen` (`/settings/about-privacy`) linked from Settings contrasting 100% offline tools vs. optional Phase 11 online tools; added `android/app/proguard-rules.pro` for ML Kit, ONNX Runtime (`flutter_onnxruntime`), UCrop, Notifications, and Flutter Play Core with R8 `isMinifyEnabled = true`; verified `flutter analyze` (0 issues), `flutter test` (58/58), and `flutter build apk --release` | `pubspec.yaml`, `assets/branding/*`, `android/app/proguard-rules.pro`, `android/app/build.gradle.kts`, `android/app/src/main/res/**`, `ios/Runner/**`, `lib/features/settings/presentation/about_privacy_screen.dart`, `lib/features/settings/presentation/app_lock_settings_screen.dart`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `test/release_readiness_test.dart`, `PROJECT_PROGRESS.md` |
+
+---
+
+## Production-Readiness Hardening Pass (Completed)
+- [x] **Large File & Memory Safety (OOM Prevention):** Sequential one-file-at-a-time streaming + `Isolate.run` downsampling (max 2480px) in `ImageToPdfService` & `DocumentScannerService`; streamed page-to-disk rendering (`renderPagesStreamed`) in `PdfToImageService`.
+- [x] **Deterministic Progress Indicators:** Reusable `ProgressOverlay` showing step-by-step progress (`"Processing page X of Y..."` + percentage bar) across heavy converters, scanner, and PDF toolkit screens.
+- [x] **Android 13/14/15 & iOS Permissions Polish:** Centralized `PermissionService` (`permission_handler`) with permanent-denial dialogs offering **"Open App Settings"**, synchronized `ios/Podfile` `PERMISSION_*` macros.
+- [x] **Direct Photos Gallery & Downloads Export:** Added `FileSaveService.saveImageToGallery` (`gal`) and `saveToDownloadsOrFiles` (`file_picker`), exposed in Photo Resizer, PDF-to-Images, and Home Dashboard Recent Files menu.
+- [x] **Empty States & Corrupt/Locked PDF Handling:** Added `EmptyStateView` with filter-reset CTA and `PdfErrorHelper.validatePdfFile` + user-friendly SnackBar error messages for corrupted or password-protected PDFs.
+- [x] **Verification:** `flutter analyze` clean (0 issues), `flutter test` **26/26 tests passing**.
+
+---
+
+## Offline Utilities Addition (Completed)
+- [x] **Batch Photo Compressor (`lib/features/photo_resizer/`):**
+  - Multi-image gallery selection guarded by `PermissionService.ensurePhotosReadPermission`
+  - Sequential compression below a single target KB/MB size using `PhotoResizerService.compressToTarget` (prevents OOM, live `ProgressOverlay`)
+  - Export modes: App Folder (saves compressed files + logs each to `FileSaveService`) or ZIP (`archive` `ZipEncoder` + logs `.zip` to `FileSaveService`) + optional Photos Gallery export (`gal`)
+- [x] **Offline QR & Barcode Tool (`lib/features/qr_tool/`):**
+  - **Scan mode:** Offline camera scanning via `MobileScanner` (`mobile_scanner`), torch/camera switch controls, gallery image scanning via `analyzeImage`, copy to clipboard & save scanned text as `.txt` via `FileSaveService`
+  - **Generate mode:** Offline QR rendering via `QrImageView` & `QrGeneratorService.generateQrPngBytes` (`QrPainter`), quick templates (URL, Wi-Fi, Contact), color & resolution options, save PNG to History / Photos Gallery / Downloads or Share
+- [x] **Tools Grid & Routing:** Added `batch_photo_compress` (`/tools/batch-photo-compress`) and `qr_barcode` (`/tools/qr-barcode`) to `ToolCatalog.all`, `AppRoutes`, and `AppRouter`
+
+**Files Created / Updated:**
+- `lib/features/photo_resizer/services/batch_photo_compressor_service.dart`
+- `lib/features/photo_resizer/presentation/batch_photo_compressor_screen.dart`
+- `lib/features/qr_tool/services/qr_generator_service.dart`
+- `lib/features/qr_tool/presentation/qr_barcode_screen.dart`
+- `lib/core/router/app_routes.dart`
+- `lib/core/router/app_router.dart`
+- `lib/features/tools/domain/tool_definition.dart`
+- `test/utilities_test.dart`
+
+**Packages Added:** `archive: ^4.0.9`, `mobile_scanner: ^7.5.0`, `qr_flutter: ^4.1.0`  
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **29/29 tests passing**.
+
+---
+
+## Smart Connectivity Guard, Offline BG Remover & Passport Sheet Maker (Completed)
+- [x] **Smart Connectivity Guard (`lib/core/utils/network_guard.dart`):**
+  - Checks active network interface (`connectivity_plus`) + quick DNS / TCP reachability (`InternetAddress.lookup` / `Socket.connect`, with graceful `EPERM`/`EACCES` fallback when Android intentionally omits `INTERNET` permission)
+  - Reusable `requireInternet(BuildContext context, {required String featureName})` Material 3 dialog with `"Internet Required: Please turn on Mobile Data or Wi-Fi to use [featureName]"`, **"Open Internet Settings"** (`app_settings` Internet Connectivity panel on Android / Settings on iOS), and **"Retry"**
+- [x] **Offline Photo Background Remover (`lib/features/bg_remover/`):**
+  - 100% on-device cutout using `image_background_remover` (`BackgroundRemover.instance` ONNX Runtime) with edge threshold, smoothing, and optional pre-crop
+  - Background replacement presets: Transparent PNG, White, Sky Blue (`#CBE4F9`), Passport Blue (`#4A90D9`), Red, Slate, and RGB Custom Color picker dialog
+  - Exports PNG/JPG to `FileSaveService`, Photos Gallery (`gal`), Downloads/Files, Share, or sends directly into Passport Sheet Maker
+- [x] **Passport Photo Sheet & Govt Exam Presets (`lib/features/passport_maker/`):**
+  - Indian Govt Exam Presets (`GovtExamPreset`): SSC/UPSC/IBPS Photo (`3.5×4.5 cm, 20–50 KB`), Signature (`10–20 KB`), PAN Card Photo (`20–50 KB`), PAN Signature (`10–50 KB`), and Postcard (`4×6 in, 50–300 KB`)
+  - Printable A4 Portrait Sheet Generator (`6`, `8`, `12`, `20` copies at `3.5×4.5 cm` with thin cutting guide borders) exporting both A4 PDF (`pdf`) and 300 DPI A4 JPG (`2480×3508 px`), plus Print Preview (`printing`) and `FileSaveService` logging
+
+**Files Created / Updated:**
+- `lib/core/utils/network_guard.dart`
+- `lib/features/bg_remover/services/bg_remover_service.dart`
+- `lib/features/bg_remover/presentation/bg_remover_screen.dart`
+- `lib/features/passport_maker/domain/govt_exam_preset.dart`
+- `lib/features/passport_maker/services/passport_maker_service.dart`
+- `lib/features/passport_maker/presentation/passport_maker_screen.dart`
+- `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`
+- `ios/Podfile`, `ios/Runner.xcodeproj/project.pbxproj` (`16.0` for `flutter_onnxruntime`)
+- `test/phase7_features_test.dart`
+
+**Packages Added:** `connectivity_plus: ^7.3.1`, `app_settings: ^5.2.0`, `image_background_remover: ^2.0.1`  
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **35/35 tests passing**, `flutter build apk --debug` passed (`app-debug.apk`).
+
+---
+
+## Phase 8: Advanced PDF Studio (`lib/features/pdf_advanced/`) — Completed
+- [x] **PDF Page Organizer (`PdfOrganizerScreen`):** Renders all PDF page thumbnails via `pdfx`, rotates individual or all pages (`90°`/`180°`/`270°` CW) with `Isolate.run` raster rotation & portrait/landscape swap, deletes unwanted pages, drag-and-drop reorders via `ReorderableListView`, and rebuilds the updated PDF via `FileSaveService`.
+- [x] **Sensitive Info Redact (`SensitiveRedactScreen`):** Interactive blackout drawing canvas supporting both images (Gallery/Camera) and multi-page PDFs; burns solid black rectangles directly onto pixel buffers in `Isolate.run` (`burnRedactionBoxesIntoImage`) before flattening to non-copyable PDF or JPG so hidden text/numbers cannot be selected or recovered.
+- [x] **2-in-1 & 4-in-1 Booklet Print (`BookletNupScreen`):** Combines 2 side-by-side pages or 4 (`2×2`) pages onto each A4 sheet with Landscape/Portrait toggle and optional hairline page borders to save paper.
+- [x] **Header, Footer & Page Numbers (`PdfHeaderFooterScreen`):** Stamps Left/Center/Right Header text, Footer text, soft backing band, and `"Page X of Y"` numbering (`Bottom Center`, `Bottom Right`, `Top Right`, or `Hidden`) onto every page.
+
+**Files Created / Updated:**
+- `lib/features/pdf_advanced/services/pdf_advanced_service.dart`
+- `lib/features/pdf_advanced/presentation/pdf_organizer_screen.dart`
+- `lib/features/pdf_advanced/presentation/sensitive_redact_screen.dart`
+- `lib/features/pdf_advanced/presentation/booklet_nup_screen.dart`
+- `lib/features/pdf_advanced/presentation/pdf_header_footer_screen.dart`
+- `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`
+- `test/phase8_test.dart`
+
+**Packages Used:** `pdf`, `pdfx`, `printing`, `image`, `file_picker`, `image_picker`, `share_plus`, `flutter_riverpod`  
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **39/39 tests passing**.
+
+---
+
+## Phase 10: QR + UPI, EXIF Privacy Cleaner & Document Expiry Reminders (Completed)
+- [x] **Offline QR & Barcode Scanner + Generator (`lib/features/qr_tool/`):** Extended Generator tab with structured **Plain Text/URL**, **Wi-Fi Login**, **Contact vCard**, and **UPI Payment QR** (`upi://pay?pa=...&pn=...&am=...&cu=INR`) builders + PNG export; extended Scanner result actions with Copy, Open/Share, and Save `.TXT`.
+- [x] **EXIF Metadata Viewer & Privacy Cleaner (`lib/features/exif_cleaner/`):** Uses `exif` (`readExifFromBytes`) to inspect GPS coordinates (lat/lng), Camera Make/Model/Lens, capture timestamp, and all raw EXIF tags, plus 1-tap **"Strip Metadata & Save Clean Copy"** (`Isolate.run` baking orientation + clearing EXIF before re-encoding JPG/PNG).
+- [x] **Document Expiry Reminders (`lib/features/reminders/`):** Upgraded SQLite schema to v3 (`document_reminders` table); schedules local notifications 15 days and 1 day before expiry via `flutter_local_notifications` + `timezone` (with Android `coreLibraryDesugaring` & manifest receivers); integrated directly into Home Dashboard file menu + badges and dedicated `ExpiryRemindersScreen`.
+
+**Files Created / Updated:**
+- `lib/features/qr_tool/services/qr_generator_service.dart`, `lib/features/qr_tool/presentation/qr_barcode_screen.dart`
+- `lib/features/exif_cleaner/services/exif_cleaner_service.dart`, `lib/features/exif_cleaner/presentation/exif_cleaner_screen.dart`
+- `lib/features/reminders/services/expiry_reminder_service.dart`, `lib/features/reminders/presentation/expiry_reminder_dialog.dart`, `lib/features/reminders/presentation/expiry_reminders_screen.dart`
+- `lib/core/database/history_db.dart` (v3), `lib/features/home/presentation/home_dashboard_screen.dart`
+- `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`
+- `android/app/build.gradle.kts`, `android/app/src/main/AndroidManifest.xml`
+- `test/phase10_test.dart`
+
+**Packages Added:** `exif: ^3.3.0`, `flutter_local_notifications: ^20.1.0`, `timezone: ^0.10.1`  
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **43/43 tests passing**, `flutter build apk --debug` passed (`app-debug.apk`).
+
+---
+
+## Phase 9: PDF Password Lock/Unlock & Batch Photo Compressor + Zipper (Completed)
+- [x] **PDF Password Protector & Unlocker (`lib/features/pdf_security/`):**
+  - Uses `syncfusion_flutter_pdf` (`^33.2.13`) inside `Isolate.run` to:
+    - Auto-detect whether a selected local PDF is already encrypted (`isPdfLocked`)
+    - Encrypt any PDF with an AES-256 or AES-128 open password (`protectPdf`)
+    - Decrypt a locked PDF with its current password and write a verified permanent password-free copy (`unlockPdf`)
+  - Logs locked/unlocked PDFs via `FileSaveService` (`ProtectedPDFs/`) and supports Downloads & Share export
+- [x] **Batch Photo Compressor & Zipper (`lib/features/batch_compressor/`):**
+  - Enforces selection of up to **25 images** (`BatchZipService.maxImages = 25`), preset target chips (`50 KB`, `100 KB`, `200 KB`, `500 KB`, `1 MB`) + custom KB/MB input, JPG/PNG format selection
+  - Processes sequentially with live `ProgressOverlay` (`"Compressing X of Y..."`)
+  - Exports individually to `FileSaveService` / Photos Gallery (`gal`) / Downloads OR bundles into a single `.zip` via `archive`
+- [x] **Tools Grid & Routing:** Activated `pdf_security` (`/tools/pdf-security`) and wired `/tools/batch-compressor` (`BatchCompressorScreen`).
+
+**Files Created / Updated:**
+- `lib/features/pdf_security/services/pdf_security_service.dart`, `lib/features/pdf_security/presentation/pdf_security_screen.dart`
+- `lib/features/batch_compressor/services/batch_zip_service.dart`, `lib/features/batch_compressor/presentation/batch_compressor_screen.dart`
+- `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`
+- `test/phase9_test.dart`
+
+**Packages Added:** `syncfusion_flutter_pdf: ^33.2.13`  
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **46/46 tests passing**.
+
+---
+
+## Phase 11: Internet-Guarded Online Tools (`lib/features/online_tools/`) — Completed
+- [x] **Mandatory Connectivity Guard (`requireInternet`):** All 3 Phase 11 screens call `requireInternet(context, featureName: ...)` immediately on open and before executing any network call, prompting offline users to enable Wi-Fi / Mobile Data via Open Internet Settings or Retry.
+- [x] **Webpage URL to Clean PDF (`WebpagePdfScreen`):** Fetches articles (`http`), strips navbars, scripts, ads, and cookie banners (`html`), displays editable reader Markdown, and generates clean multi-page PDFs logged via `FileSaveService`.
+- [x] **OCR Text Translator (`OcrTranslatorScreen`):** Wired directly from `OfflineOcrScreen` ("Translate Text") + Tools Grid; supports Hindi, English, Marathi, Tamil, Telugu, Bengali, Gujarati & global languages using `translator` or custom LibreTranslate/REST endpoints, and exports Unicode-safe PDFs (`UnicodePdfHelper`) via `FileSaveService`.
+- [x] **Online Universal Document Converter (`OfficeConverterScreen`):** Configurable Gotenberg, CloudConvert, or custom REST API endpoint + API key persisted in SQLite `app_settings` for `.docx`, `.xlsx`, `.pptx` ↔ `.pdf`, with transparent explanation of why internet is required for complex Office formatting.
+
+**Files Created / Updated:**
+- `lib/features/online_tools/services/unicode_pdf_helper.dart`
+- `lib/features/online_tools/services/webpage_to_pdf_service.dart`, `lib/features/online_tools/presentation/webpage_pdf_screen.dart`
+- `lib/features/online_tools/services/ocr_translator_service.dart`, `lib/features/online_tools/presentation/ocr_translator_screen.dart`
+- `lib/features/online_tools/services/office_converter_service.dart`, `lib/features/online_tools/presentation/office_converter_screen.dart`
+- `lib/features/ocr/presentation/offline_ocr_screen.dart` ("Translate Text" button)
+- `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart` (`ToolCategory.onlineTools`)
+- `android/app/src/main/AndroidManifest.xml`, `AGENT_RULES.md`
+- `test/phase11_test.dart`
+
+**Packages Added:** `http: ^1.6.0`, `html: ^0.15.7`, `translator: ^1.0.4+1`  
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **50/50 tests passing**.
+
+---
+
+## Final Production Hardening Audit (Phases 1–11) — Completed
+- [x] **Memory & Isolate Optimization (OOM Prevention):**
+  - Tightened `PdfToImageService._maxRenderDimension` (`3508px` A4 300 DPI ceiling) with sequential streamed page-to-disk writes and `try { ... } finally { await page.close(); }`.
+  - Lowered `PdfToolkitService._maxRenderDimension` (`2600px`) for multi-page watermark/signature rebuilds and ensured immediate page disposal per page.
+  - Wrapped `ui.Image.dispose()` in `try/finally` in `QrGeneratorService.generateQrPngBytes`, and added UI frame yields (`Future<void>.delayed(Duration.zero)`) between sequential items in `BatchPhotoCompressorService`.
+- [x] **Global Phone Gallery & Public Downloads Export:**
+  - Created `ExportSettingsNotifier` (`lib/core/services/export_settings_provider.dart`) backed by SQLite `app_settings` (`export_auto_gallery`, `export_auto_downloads`).
+  - Integrated `isAutoGalleryEnabled` into `FileSaveService` (`saveBytes`, `saveFile`, with `allowGlobalGalleryAutoSave` duplicate-save guards on callers that explicitly export to Gallery).
+  - Added a quick Gallery Auto-Save toggle icon button (`Icons.collections_rounded` / `Icons.collections_outlined`) directly in the Home Dashboard AppBar and a `"Public Gallery & Downloads Export"` settings card in `AppLockSettingsScreen` (requesting `PermissionService.ensureGalleryWritePermission` before enabling).
+- [x] **Graceful Error Handling (Corrupt/Encrypted PDFs, Camera Denials & Deleted Files):**
+  - Added `PdfErrorHelper.validatePdfFile(...)` to `renderSinglePagePreview`, `mergePdfs`, `extractPages`, and `applyWatermarkAndSignature` in `PdfToolkitService`.
+  - Added `PermissionService.handleCameraError` (opening the `"Open App Settings"` dialog on camera permission denials) and wired it into `DocumentScannerScreen`, `IdCardMakerScreen`, and `OfflineOcrScreen`.
+  - Added `FileActionResult.isMissingFile` to `FileSaveService` and an automatic `"File Missing from Storage"` cleanup dialog in `HomeDashboardScreen` (`_promptRemoveMissingRecord`) when a user opens, shares, or saves an externally deleted history item.
+
+**Files Created / Updated:**
+- `lib/core/services/export_settings_provider.dart`
+- `lib/core/services/file_save_service.dart`, `lib/core/services/permission_service.dart`
+- `lib/features/settings/presentation/app_lock_settings_screen.dart`
+- `lib/features/home/presentation/home_dashboard_screen.dart`
+- `lib/features/converters/services/pdf_to_image_service.dart`, `lib/features/pdf_toolkit/services/pdf_toolkit_service.dart`
+- `lib/features/qr_tool/services/qr_generator_service.dart`, `lib/features/photo_resizer/services/batch_photo_compressor_service.dart`
+- `lib/features/bg_remover/presentation/bg_remover_screen.dart`, `lib/features/exif_cleaner/presentation/exif_cleaner_screen.dart`
+- `lib/features/scanner/presentation/document_scanner_screen.dart`, `lib/features/id_card/presentation/id_card_maker_screen.dart`, `lib/features/ocr/presentation/offline_ocr_screen.dart`
+- `test/phase12_audit_test.dart`
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **55/55 tests passing**, `flutter build apk --debug` passed (`build/app/outputs/flutter-apk/app-debug.apk`).
+
+---
+
+## Release Readiness (Android & iOS) — Release Ready
+- [x] **App Icons & Native Splash (`flutter_launcher_icons` + `flutter_native_splash`):**
+  - Added `flutter_launcher_icons: ^0.14.3` (`0.14.4`) and `flutter_native_splash: ^2.4.4` (`2.4.7`) to `pubspec.yaml` with Indigo `#4F46E5` adaptive/iOS icon settings and Light `#F8FAFC` / Dark `#0F172A` Android 12+ & iOS splash screens.
+  - Created clean placeholder assets (`assets/branding/app_icon.png`, `assets/branding/app_icon_foreground.png`, `assets/branding/splash_logo.png`) + replacement & regeneration instructions in `assets/branding/README.md`, and executed `dart run flutter_launcher_icons` & `dart run flutter_native_splash:create` to populate Android `mipmap-*` / `drawable*` / `values*-v31` and iOS `Assets.xcassets`.
+- [x] **About, Offline Guarantee & Privacy Page (`lib/features/settings/presentation/about_privacy_screen.dart`):**
+  - Added `/settings/about-privacy` (`AboutPrivacyScreen`) linked from `AppLockSettingsScreen` (`"About, Offline Guarantee & Privacy"`).
+  - Clearly contrasts all active `100% OFFLINE` on-device tools (Phases 1–10: local SQLite, ML Kit OCR, ONNX BG Remover, AES-256 PDF Lock/Unlock, EXIF cleaner, Document Scanner, Biometric App Lock, local Expiry Reminders) against the 3 opt-in `OPT-IN ONLINE` internet-guarded tools (Phase 11: Webpage URL to Clean PDF, OCR Text Translator, Office ↔ PDF Converter) and documents every OS permission transparently.
+- [x] **Android Release Minification & ProGuard Keep Rules (`android/app/proguard-rules.pro`):**
+  - Enabled `isMinifyEnabled = true`, `isShrinkResources = true`, and `proguardFiles(..., "proguard-rules.pro")` in `android/app/build.gradle.kts`.
+  - Added explicit keep rules for Google ML Kit (`com.google.mlkit.**`, `com.google_mlkit_text_recognition.**`, `com.google_mlkit_commons.**`), ONNX Runtime (`ai.onnxruntime.**`, `com.masicai.flutteronnxruntime.**`, native JNI `<methods>`), Document/Barcode scanners, UCrop, Local Notifications, Biometrics, and Play Core deferred-component `-dontwarn` rules.
+- [x] **Final Verification:**
+  - `flutter analyze` — **0 issues found**.
+  - `flutter test` — **58/58 tests passed** (including `test/release_readiness_test.dart`).
+  - `flutter build apk --release` — **Passed** with R8 minification (`build/app/outputs/flutter-apk/app-release.apk`).
