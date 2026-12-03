@@ -43,6 +43,17 @@
   - `ocrTranslatorServiceProvider` (`lib/features/online_tools/services/ocr_translator_service.dart`) — online text translation (`translator` or custom REST API) + Unicode-safe Hindi/English/Regional PDF export
   - `officeConverterServiceProvider` (`lib/features/online_tools/services/office_converter_service.dart`) — configurable Gotenberg / CloudConvert / REST converter for `.docx`, `.xlsx`, `.pptx` ↔ `.pdf`
   - `exportSettingsProvider` (`lib/core/services/export_settings_provider.dart`) — persists global Phone Gallery auto-save & Public Downloads/Files export preferences in SQLite `app_settings`
+  - `searchablePdfServiceProvider` (`lib/features/smart_scan_modes/services/searchable_pdf_service.dart`) — EXIF-normalized ML Kit bounding-box OCR + invisible text layer (`PdfColor(0, 0, 0, 0)` + `PdfTextRenderingMode.invisible`) under scan image
+  - `bookSplitServiceProvider` (`lib/features/smart_scan_modes/services/book_split_service.dart`) — adjustable vertical split-line 2-page book spread cutter & multi-page PDF exporter
+  - `whiteboardFilterServiceProvider` (`lib/features/smart_scan_modes/services/whiteboard_filter_service.dart`) — background illumination normalization & adaptive contrast stretching for glossy whiteboard scans
+  - `wifiTransferServiceProvider` (`lib/features/wifi_transfer/services/wifi_transfer_service.dart`) — embedded offline `shelf` + `shelf_router` local HTTP server (`network_info_plus` IP + port `8080` fallback) serving responsive PC dashboard & upload/download endpoints
+  - `businessCardServiceProvider` (`lib/features/business_card/services/business_card_service.dart`) — offline ML Kit OCR + RegEx card parser, `FlutterContacts.create` address-book writer & `.vcf` exporter
+  - `expenseScannerServiceProvider` (`lib/features/expense_scanner/services/expense_scanner_service.dart`) — offline receipt OCR parser, SQLite `expenses` facade & monthly PDF/CSV report generator
+  - `pdfAnnotatorServiceProvider` (`lib/features/pdf_annotator/services/pdf_annotator_service.dart`) — streamed `pdfx` page rendering + flattened semi-transparent highlighter ink, fine pen & sticky callouts PDF exporter
+  - `documentTemplatesServiceProvider` (`lib/features/templates/services/document_templates_service.dart`) — offline A4 PDF builders for GST Tax Invoices, HRA Rent Receipts, and ATS-Friendly Resumes
+  - `pdfCompareServiceProvider` (`lib/features/pdf_compare/services/pdf_compare_service.dart`) — offline per-page PDF text extractor (`syncfusion_flutter_pdf`), Myers/LCS line diff engine, and Comparison Summary PDF builder
+  - `backupServiceProvider` (`lib/features/backup/services/backup_service.dart`) — AES-256-GCM (`encrypt` + PBKDF2) ZIP (`archive`) full SQLite & files `.dfbak` backup/restore engine
+  - `headerFooterEditorServiceProvider` (`lib/features/header_footer_editor/services/header_footer_editor_service.dart`) — 100% offline dual PDF & multi-image margin editor (`pdfx` + `package:image` pixel erasing + `package:pdf` + `printing` raster flattening) with Auto-Match BG sampler, dynamic `{page}`/`{total}` stamping, and All/Current/Custom range scope
 
 ### Navigation & Routes
 | Route Name | Screen / Target | Phase | Status |
@@ -78,9 +89,20 @@
 | `/tools/webpage-pdf` | `WebpagePdfScreen` (Webpage URL → Clean PDF • Online) | Phase 11 | Active |
 | `/tools/ocr-translator` | `OcrTranslatorScreen` (OCR Text Translator • Online) | Phase 11 | Active |
 | `/tools/office-converter` | `OfficeConverterScreen` (DOCX/XLSX/PPTX ↔ PDF • Online) | Phase 11 | Active |
+| `/tools/searchable-pdf` | `SearchablePdfScreen` (Searchable PDF Maker • Invisible OCR Layer) | Phase 14 | Active |
+| `/tools/book-split` | `BookSplitScreen` (Book Split Mode • 2-Page Spread Cutter) | Phase 14 | Active |
+| `/tools/whiteboard-filter` | `WhiteboardFilterScreen` (Whiteboard Anti-Glare Filter) | Phase 14 | Active |
+| `/tools/wifi-transfer` | `WifiTransferScreen` (100% Offline Local Wi-Fi File Transfer) | Phase 15 | Active |
+| `/tools/business-card` | `BusinessCardScreen` (Visiting Card Scanner → Contact / .VCF) | Phase 16 | Active |
+| `/tools/expense-tracker` | `ExpenseTrackerScreen` (Offline Receipt & Expense Tracker) | Phase 16 | Active |
+| `/tools/pdf-annotator` | `PdfAnnotatorScreen` (PDF Highlighter, Ink, Eraser & Sticky Notes) | Phase 17 | Active |
+| `/tools/templates` | `TemplatesHubScreen` (GST Invoice, HRA Receipt & ATS Resume PDFs) | Phase 17 | Active |
+| `/tools/pdf-compare` | `PdfCompareScreen` (Offline PDF Text Compare & Diff Summary PDF) | Phase 18 | Active |
+| `/tools/backup-restore` | `BackupRestoreScreen` (Encrypted Offline Vault Backup & Restore) | Phase 18 | Active |
+| `/tools/header-footer-editor` | `HeaderFooterEditorScreen` (Header & Footer Editor • PDF & Image) | Phase 19 | Active |
 
 ### Local Database (SQLite)
-- **DB File / Version:** `docforge_offline.db` (Version `3`) via `sqflite`
+- **DB File / Version:** `docforge_offline.db` (Version `4`) via `sqflite`
 - **Table `history_files`:**
   - `id` (`INTEGER PRIMARY KEY AUTOINCREMENT`)
   - `title` (`TEXT NOT NULL`)
@@ -94,6 +116,8 @@
   - `value` (`TEXT NOT NULL`) — persists `app_lock_enabled` locally
 - **Table `document_reminders` (added in v3):**
   - `id` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `historyId` (`INTEGER NOT NULL UNIQUE`), `documentTitle`, `category`, `expiryDate`, `notify15Days`, `notify1Day`, `createdAt`
+- **Table `expenses` (added in v4):**
+  - `id` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `merchantName`, `date`, `category`, `totalAmount`, `receiptPath`
 - **Output Directory:** `<ApplicationDocumentsDirectory>/DocForgeOutputs/` managed by `FileSaveService`
 
 ### Packages Used (`pubspec.yaml`)
@@ -130,20 +154,25 @@
 - `http: ^1.6.0` (Phase 11 `online_tools` only)
 - `html: ^0.15.7`
 - `translator: ^1.0.4+1`
+- `shelf: ^1.4.2` (`1.4.3`)
+- `shelf_router: ^1.1.4` (`1.1.5`)
+- `network_info_plus: ^6.1.4`
+- `flutter_contacts: ^2.1.0`
+- `encrypt: ^5.0.3`
 - Dev tools: `flutter_launcher_icons: ^0.14.3` (`0.14.4`), `flutter_native_splash: ^2.4.4` (`2.4.7`)
 
 ### Platform Permissions Log (Android & iOS)
 - **Android (`android/app/src/main/AndroidManifest.xml` & `android/app/build.gradle.kts`):**
   - `minSdk = 24`, `MainActivity` extends `FlutterFragmentActivity` (required for `local_auth`)
-  - App label: `DocForge Offline` (Phases 1–10 100% offline; `INTERNET` added strictly for `requireInternet`-gated Phase 11 Online Tools)
-  - Permissions: `INTERNET`, `CAMERA`, `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE` (maxSdk 29), `USE_BIOMETRIC`, `USE_FINGERPRINT`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`
+  - App label: `DocForge Offline` (Phases 1–10, 14–16 100% offline/LAN; `INTERNET` added strictly for `requireInternet`-gated Phase 11 Online Tools)
+  - Permissions: `INTERNET`, `CAMERA`, `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE` (maxSdk 29), `USE_BIOMETRIC`, `USE_FINGERPRINT`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `ACCESS_WIFI_STATE`, `ACCESS_NETWORK_STATE`, `READ_CONTACTS`, `WRITE_CONTACTS`
   - Activity / Receivers: `com.yalantis.ucrop.UCropActivity`, `ScheduledNotificationReceiver`, `ScheduledNotificationBootReceiver`
   - Gradle: `isCoreLibraryDesugaringEnabled = true` (`desugar_jdk_libs:2.1.4`), `multiDexEnabled = true`, Java 17
   - `<queries>` for `PROCESS_TEXT` and `IMAGE_CAPTURE`
 - **iOS (`ios/Runner/Info.plist`, `ios/Podfile`, `ios/Runner.xcodeproj/project.pbxproj`):**
   - `CFBundleDisplayName`: `DocForge Offline`
-  - `Podfile`: `platform :ios, '16.0'` (updated from `15.0` for `flutter_onnxruntime` / `image_background_remover`, with `IPHONEOS_DEPLOYMENT_TARGET = 16.0` and `GCC_PREPROCESSOR_DEFINITIONS` for `PERMISSION_CAMERA=1`, `PERMISSION_PHOTOS=1`, `PERMISSION_PHOTOS_ADD_ONLY=1`)
-  - Usage descriptions: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`, `NSFaceIDUsageDescription`
+  - `Podfile`: `platform :ios, '16.0'` (updated from `15.0` for `flutter_onnxruntime` / `image_background_remover`, with `IPHONEOS_DEPLOYMENT_TARGET = 16.0` and `GCC_PREPROCESSOR_DEFINITIONS` for `PERMISSION_CAMERA=1`, `PERMISSION_PHOTOS=1`, `PERMISSION_PHOTOS_ADD_ONLY=1`, `PERMISSION_CONTACTS=1`)
+  - Usage descriptions: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`, `NSFaceIDUsageDescription`, `NSLocalNetworkUsageDescription`, `NSContactsUsageDescription`
 
 ---
 
@@ -332,6 +361,12 @@
 | 2026-11-30 | Phase 11 | Built internet-guarded Online Tools (`lib/features/online_tools/`, all gated via `requireInternet(context)`): Webpage URL to Clean Reader PDF (`http` + `html`), OCR Text Translator for Hindi/English/Regional + Unicode PDF export (`translator` / custom REST + linked from `OfflineOcrScreen`), and Universal Office Converter (`DOCX`/`XLSX`/`PPTX` ↔ `PDF` via configurable Gotenberg / CloudConvert / REST API); added Phase 11 exception note to `AGENT_RULES.md` + `INTERNET` permission | `pubspec.yaml`, `AGENT_RULES.md`, `android/app/src/main/AndroidManifest.xml`, `lib/features/online_tools/**`, `lib/features/ocr/presentation/offline_ocr_screen.dart`, `lib/core/router/**`, `lib/features/tools/domain/tool_definition.dart`, `test/phase11_test.dart`, `PROJECT_PROGRESS.md` |
 | 2026-11-30 | Production Hardening Audit | Completed full cross-phase hardening across Phases 1–11: tightened sequential bitmap caps & immediate `page.close()`/`uiImage.dispose()` cleanup (`pdf_to_image_service.dart`, `pdf_toolkit_service.dart`, `qr_generator_service.dart`, `batch_photo_compressor_service.dart`); added global `exportSettingsProvider` Gallery Auto-Save & Public Downloads export toggle (`FileSaveService`, Home AppBar quick toggle, Settings card); added missing-file History cleanup prompt (`isMissingFile`), `PdfErrorHelper.validatePdfFile` checks in `PdfToolkitService`, and `PermissionService.handleCameraError` Open App Settings prompts across scanner/ID card/OCR screens | `lib/core/services/export_settings_provider.dart`, `lib/core/services/file_save_service.dart`, `lib/core/services/permission_service.dart`, `lib/features/settings/presentation/app_lock_settings_screen.dart`, `lib/features/home/presentation/home_dashboard_screen.dart`, `lib/features/converters/services/pdf_to_image_service.dart`, `lib/features/pdf_toolkit/services/pdf_toolkit_service.dart`, `lib/features/qr_tool/services/qr_generator_service.dart`, `lib/features/photo_resizer/services/batch_photo_compressor_service.dart`, `lib/features/bg_remover/presentation/bg_remover_screen.dart`, `lib/features/exif_cleaner/presentation/exif_cleaner_screen.dart`, `lib/features/scanner/presentation/document_scanner_screen.dart`, `lib/features/id_card/presentation/id_card_maker_screen.dart`, `lib/features/ocr/presentation/offline_ocr_screen.dart`, `test/phase12_audit_test.dart`, `PROJECT_PROGRESS.md` |
 | 2026-11-30 | Release Readiness (Android & iOS) | Configured `flutter_launcher_icons` & `flutter_native_splash` with generated Indigo/Slate placeholder PNGs + `assets/branding/README.md` instructions; built `AboutPrivacyScreen` (`/settings/about-privacy`) linked from Settings contrasting 100% offline tools vs. optional Phase 11 online tools; added `android/app/proguard-rules.pro` for ML Kit, ONNX Runtime (`flutter_onnxruntime`), UCrop, Notifications, and Flutter Play Core with R8 `isMinifyEnabled = true`; verified `flutter analyze` (0 issues), `flutter test` (58/58), and `flutter build apk --release` | `pubspec.yaml`, `assets/branding/*`, `android/app/proguard-rules.pro`, `android/app/build.gradle.kts`, `android/app/src/main/res/**`, `ios/Runner/**`, `lib/features/settings/presentation/about_privacy_screen.dart`, `lib/features/settings/presentation/app_lock_settings_screen.dart`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `test/release_readiness_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-11-30 | Phase 14 | Built Smart Scan Modes (`lib/features/smart_scan_modes/`): Searchable PDF Maker (`google_mlkit_text_recognition` bounding boxes rendered via `PdfColor(0, 0, 0, 0)` + `PdfTextRenderingMode.invisible` underneath scan image), Book Split Mode (2-page spread cutter with draggable vertical spine slider & Left↔Right / Right↔Left multi-page PDF export), and Whiteboard Anti-Glare Filter (local illumination normalization + adaptive contrast stretching in `Isolate.run`); wired routes, Tools Grid, & `FileSaveService` | `lib/features/smart_scan_modes/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase14_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-12-03 | Phase 15 | Built 100% Offline Local Wi-Fi File Transfer (`lib/features/wifi_transfer/`): added `shelf`, `shelf_router`, and `network_info_plus` + Android `ACCESS_WIFI_STATE`/`ACCESS_NETWORK_STATE` & iOS `NSLocalNetworkUsageDescription`; embedded HTTP server on port `8080` (with auto fallback ports), scannable `qr_flutter` URL card (`http://<device-ip>:<port>`), self-contained responsive HTML/CSS/JS dashboard for viewing/downloading SQLite history files and uploading PDFs/Images from PC into `FileSaveService`, clean toggle & route-dispose server shutdown | `pubspec.yaml`, `android/app/src/main/AndroidManifest.xml`, `ios/Runner/Info.plist`, `lib/features/wifi_transfer/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase15_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-12-03 | Phase 16 | Built Visiting Card Scanner (`lib/features/business_card/` using `flutter_contacts` + ML Kit OCR + RegEx extractor for Name/Phones/Email/Website/Company, `FlutterContacts.create` & `.vcf` export) and Offline Receipt & Expense Tracker (`lib/features/expense_scanner/` with SQLite v4 `expenses` table, receipt OCR parser, Food/Fuel/Travel/Office/Medical/Other categories, monthly totals & 1-tap Monthly PDF & CSV Report export); added Contacts permissions (`READ_CONTACTS`/`WRITE_CONTACTS`, `NSContactsUsageDescription`, `PERMISSION_CONTACTS=1`) | `pubspec.yaml`, `android/app/src/main/AndroidManifest.xml`, `ios/Runner/Info.plist`, `ios/Podfile`, `lib/core/database/history_db.dart`, `lib/features/business_card/**`, `lib/features/expense_scanner/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase16_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-12-03 | Phase 17 | Built Offline PDF Highlighter & Markup (`lib/features/pdf_annotator/` rendering pages via `pdfx`, Yellow/Green/Pink semi-transparent `PdfGraphicState` highlighters, fine pen ink, eraser, draggable sticky callouts, flattened PDF export) and Instant Document Templates (`lib/features/templates/` with GST Invoice generator + CGST/SGST/IGST + INR words + saved PNG signature support, HRA Rent Receipt with Landlord PAN & Revenue Stamp box, and single-column ATS-Friendly Resume builder); wired routes, Tools Grid, & `FileSaveService` | `lib/features/pdf_annotator/**`, `lib/features/templates/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase17_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-12-03 | Phase 18 | Built Offline PDF Text Compare (`lib/features/pdf_compare/` using `syncfusion_flutter_pdf` per-page line extraction, Myers/LCS diff highlighting added lines in green & removed lines in red, and Comparison Summary PDF export) and Encrypted Offline Backup & Restore (`lib/features/backup/` using `encrypt` AES-256-GCM + PBKDF2 + `archive` ZIP for SQLite `history_files`/`app_settings`/`document_reminders`/`expenses` + all saved documents `.dfbak` with cross-device path remapping); verified zero external AI/cloud/telemetry SDKs | `pubspec.yaml`, `lib/core/database/history_db.dart`, `lib/features/pdf_compare/**`, `lib/features/backup/**`, `lib/features/settings/presentation/app_lock_settings_screen.dart`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/phase18_test.dart`, `PROJECT_PROGRESS.md` |
+| 2026-12-03 | Header & Footer Editor (PDF & Image) | Added 100% offline dual PDF & multi-image Header & Footer Editor (`lib/features/header_footer_editor/`) without modifying existing Phase 8 `PdfHeaderFooterScreen`: interactive live preview with draggable Top/Bottom margin guide bars synced to `0%–25%` sliders & shaded zone overlays; 3 modes (Remove Only with White or Auto-Match Page Background sampler, Replace with `{page}`/`{total}` alignment/font-size/bold/color controls, Add Without Erasing); All/Current/Custom Page Range scope (`PdfToImageService.parsePageRange`) & permanently flattened PDF/JPG/PNG export via `FileSaveService` (`HeaderFooterEditor/`) | `lib/features/header_footer_editor/**`, `lib/core/router/app_routes.dart`, `lib/core/router/app_router.dart`, `lib/features/tools/domain/tool_definition.dart`, `test/header_footer_editor_test.dart`, `PROJECT_PROGRESS.md` |
 
 ---
 
@@ -525,3 +560,85 @@
   - `flutter analyze` — **0 issues found**.
   - `flutter test` — **58/58 tests passed** (including `test/release_readiness_test.dart`).
   - `flutter build apk --release` — **Passed** with R8 minification (`build/app/outputs/flutter-apk/app-release.apk`).
+
+---
+
+## Phase 14: Smart Scan Modes (`lib/features/smart_scan_modes/`) — Completed
+- [x] **Searchable PDF Maker (`SearchablePdfScreen` + `SearchablePdfService`):**
+  - Bakes EXIF orientation sequentially per page (`Isolate.run`), runs offline `google_mlkit_text_recognition` (Latin or Devanagari script) to obtain line bounding boxes, and embeds invisible searchable/copyable text underneath each scan image (`PdfColor(0, 0, 0, 0)` + `PdfTextRenderingMode.invisible` fitted using font glyph metrics).
+- [x] **Book Split Mode (`BookSplitScreen` + `BookSplitService`):**
+  - Lets users queue open two-page spreads, drag an interactive vertical center split divider (`15%–85%` + `Center 50%`), choose Left→Right or Right→Left reading order, and slice pages sequentially into a multi-page PDF via `Isolate.run`.
+- [x] **Whiteboard Anti-Glare Filter (`WhiteboardFilterScreen` + `WhiteboardFilterService`):**
+  - Local pixel-processing filter (`package:image` inside `Isolate.run`) using downsampled morphological closing + Gaussian background illumination normalization and adaptive contrast stretching with Before/After toggle (`Color Markers` vs `Crisp B&W Ink`, exporting JPG or PDF via `FileSaveService`).
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **62/62 tests passing** (including `test/phase14_test.dart`).
+
+---
+
+## Phase 15: 100% Offline Local Wi-Fi File Transfer (`lib/features/wifi_transfer/`) — Completed
+- [x] **Packages & Platform Permissions:** Added `shelf: ^1.4.2` (`1.4.3`), `shelf_router: ^1.1.4` (`1.1.5`), and `network_info_plus: ^6.1.4`; added Android `ACCESS_WIFI_STATE` & `ACCESS_NETWORK_STATE` and iOS `NSLocalNetworkUsageDescription`.
+- [x] **Embedded Local HTTP Server (`WifiTransferService`):**
+  - Detects Wi-Fi or mobile hotspot IPv4 address (`network_info_plus` + `NetworkInterface` RFC-1918 fallback) and binds `shelf_io` on port `8080` with automatic fallback (`8081`, `8082`, `8083`, `8090`, `0`).
+  - Serves an offline Indigo/Slate responsive HTML/CSS/JS dashboard (`GET /`), JSON history catalog (`GET /api/files`), inline preview & download attachment streaming (`GET /files/<id>?download=1`), and drag-and-drop / multi-file upload handler (`POST /api/upload`, supporting raw AJAX upload and `multipart/form-data`) saving `.pdf`/`.jpg`/`.png`/`.webp` directly via `FileSaveService`.
+- [x] **Wi-Fi Transfer Screen (`WifiTransferScreen`, `/tools/wifi-transfer`):**
+  - Displays live Start/Stop server switch, selectable URL (`http://<device-ip>:<port>`), scannable `qr_flutter` QR code, Copy/Share URL controls, live upload/download transfer feed, and automatic `HttpServer.close(force: true)` cleanup on exit/dispose.
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **64/64 tests passing** (including `test/phase15_test.dart`).
+
+---
+
+## Phase 16: Visiting Card Scanner & Offline Expense Tracker — Completed
+- [x] **Visiting Card Scanner to Phone Contact (`lib/features/business_card/`):**
+  - Added `flutter_contacts: ^2.1.0` plus Android `READ_CONTACTS`/`WRITE_CONTACTS` and iOS `NSContactsUsageDescription` / `PERMISSION_CONTACTS=1`.
+  - Runs EXIF-upright normalization + offline `google_mlkit_text_recognition` OCR and parses Name, multiple Phone Numbers, Email, Website, Company Name, and Job Title via local RegEx heuristics (`BusinessCardService.parseBusinessCardText`).
+  - Displays editable pre-filled fields, saves directly to the device address book (`FlutterContacts.create`) with permanent-denial App Settings prompt, and exports RFC-2426 `.vcf` vCard files via `FileSaveService`.
+- [x] **Offline Receipt & Expense Tracker (`lib/features/expense_scanner/`):**
+  - Upgraded `HistoryDb` to v4 creating local SQLite table `expenses` (`id`, `merchantName`, `date`, `category`, `totalAmount`, `receiptPath`).
+  - Runs offline OCR + RegEx (`ExpenseScannerService.parseReceiptText`) to extract merchant name, bill date, largest/total payable currency amount, and suggested category (`Food`, `Fuel`, `Travel`, `Office`, `Medical`, `Other`).
+  - Interactive confirmation/edit dialog, month navigation with category breakdown chips and total spend, and 1-tap **"Export Report"** generating both a Monthly A4 PDF Statement and CSV Spreadsheet logged via `FileSaveService`.
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **68/68 tests passing** (including `test/phase16_test.dart`).
+
+---
+
+## Phase 17: Offline PDF Highlighter & Instant Document Templates — Completed
+- [x] **Offline PDF Highlighter & Markup Tool (`lib/features/pdf_annotator/`):**
+  - Loads any local PDF (validated with `PdfErrorHelper.validatePdfFile`) and renders pages onto an interactive drawing canvas via `pdfx`.
+  - Supports translucent **Highlighter** strokes (Yellow, Green, Pink rendered with `PdfGraphicState(opacity: 0.38)` so PDF text underneath remains crisp), **Fine Pen** ink (Black, Indigo, Red), swipe/tap **Eraser**, Undo / Clear Page, and draggable/editable **Sticky Note Callouts**.
+  - Flattens every page sequentially with immediate `page.close()` cleanup and saves annotated PDFs via `FileSaveService` (`AnnotatedPDFs/`).
+- [x] **Instant Document Templates Builder (`lib/features/templates/`):**
+  - **GST Invoice / Bill Generator:** Seller & Buyer details, GSTIN, dynamic itemized HSN/SAC rows with automatic intrastate `CGST+SGST` or interstate `IGST` calculation, Indian Lakh/Crore amount-in-words converter (`DocumentTemplatesService.amountToWordsInr`), and saved/drawn transparent PNG signature embedding (`SignatureStorageService`).
+  - **HRA Rent Receipt Generator:** Tenant, Landlord PAN, rental period, property address, payment mode, amount in words, and dashed `Affix Re. 1 Revenue Stamp` box.
+  - **Clean ATS-Friendly Resume Builder:** Single-column ATS-parseable A4 MultiPage layout with Personal Info, Summary, Skills, Experience bullets, and Education saved via `FileSaveService` (`Templates/`).
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **71/71 tests passing** (including `test/phase17_test.dart`).
+
+---
+
+## Phase 18: Offline PDF Compare & Encrypted Backup / Restore — Completed
+- [x] **Offline PDF Text Compare (`lib/features/pdf_compare/`):**
+  - Picks two local PDFs (Version A & Version B, validated via `PdfErrorHelper.validatePdfFile`), extracts page-tagged lines inside `Isolate.run` using `syncfusion_flutter_pdf` (`PdfTextExtractor.extractTextLines`), and runs a pure-Dart Myers/LCS line diff algorithm (`PdfCompareService.computeLineDiff`).
+  - Highlights added lines (`+`) in green and removed lines (`-`) in red with `"Changes Only"` filter and generates a downloadable A4 Comparison Summary PDF logged via `FileSaveService` (`PdfComparisons/`).
+- [x] **Encrypted Offline Backup & Restore (`lib/features/backup/`):**
+  - Added `encrypt: ^5.0.3` alongside `archive: ^4.0.9`.
+  - Exports all SQLite tables (`history_files`, `app_settings`, `document_reminders`, `expenses`), `docforge_offline.db` when present, and all documents/signatures under `DocForgeOutputs/` & `DocForgeSignatures/` into a single ZIP compressed archive encrypted with AES-256-GCM + PBKDF2 key stretching (`DFBK1` magic + 16-byte random salt + 12-byte IV), saved to Downloads/Files or Share sheet.
+  - Restores `.dfbak` archives 100% offline onto another device with wrong-password rejection, path-traversal guards, automatic cross-device `DocForgeOutputs/` & `DocForgeSignatures/` SQLite path remapping, and live Riverpod state invalidation; also linked directly inside Settings (`AppLockSettingsScreen`).
+- [x] **Zero External AI/Cloud Audit:** Verified `pubspec.yaml` and `lib/` contain zero Firebase, Supabase, Sentry, Crashlytics, Mixpanel, OpenAI, Anthropic, or external AI/cloud SDKs.
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **74/74 tests passing** (including `test/phase18_test.dart`).
+
+---
+
+## Header & Footer Editor (PDF & Image) — Completed
+- [x] **Dual File Input & Interactive Live Preview (`lib/features/header_footer_editor/`):**
+  - Accepts both multi-page PDFs (validated with `PdfErrorHelper.validatePdfFile`, rendered cleanly page-by-page via `pdfx` with immediate `page.close()`) and single/multiple JPG/PNG images.
+  - Interactive live preview canvas (`HeaderFooterEditorScreen`) renders shaded overlays and two draggable horizontal guide bars synced directly with **Top Header Zone (0%–25%)** and **Bottom Footer Zone (0%–25%)** sliders, plus live `{page}` / `{total}` text preview.
+- [x] **Three Offline Action Modes (`HeaderFooterEditorService`):**
+  - **Mode A — Remove / Blank Only:** Burns solid White or **Auto-Match Page Background Color** (median border pixel sampler via `Isolate.run`) directly into target image pixels (`package:image`) so erased headers/footers cannot be copied or recovered.
+  - **Mode B — Replace with Custom Header / Footer:** Blanks existing margin zones cleanly, then stamps custom Header/Footer text supporting `{page}` & `{total}` tokens, Left/Center/Right alignment, Font Size (`8–24 pt`), Bold toggle, and Color presets (`Black`, `Slate`, `Indigo`, `Red`).
+  - **Mode C — Add Without Erasing:** Leaves underlying top/bottom pixels intact while stamping custom margin text.
+- [x] **Page Scope & Permanently Flattened Export:**
+  - Supports **All Pages**, **Current Page Only**, and **Custom Page Range** (e.g., `2-10`, powered by `PdfToImageService.parsePageRange`).
+  - Exports flattened **PDF** (rasterized via `printing` when available) or **JPG / PNG** pages logged directly into `FileSaveService` (`HeaderFooterEditor/`) with History, Gallery/Downloads, and Share Sheet support.
+
+**Verification:** `flutter analyze` clean (0 issues), `flutter test` **82/82 tests passing** (including `test/header_footer_editor_test.dart`).

@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../features/batch_compressor/presentation/batch_compressor_screen.dart';
+import '../../features/backup/presentation/backup_restore_screen.dart';
 import '../../features/bg_remover/presentation/bg_remover_screen.dart';
+import '../../features/business_card/presentation/business_card_screen.dart';
 import '../../features/converters/presentation/doc_to_pdf_screen.dart';
 import '../../features/converters/presentation/image_to_pdf_screen.dart';
 import '../../features/converters/presentation/pdf_to_image_screen.dart';
 import '../../features/exif_cleaner/presentation/exif_cleaner_screen.dart';
+import '../../features/expense_scanner/presentation/expense_tracker_screen.dart';
+import '../../features/header_footer_editor/presentation/header_footer_editor_screen.dart';
 import '../../features/home/presentation/main_shell_screen.dart';
 import '../../features/id_card/presentation/id_card_maker_screen.dart';
 import '../../features/ocr/presentation/offline_ocr_screen.dart';
@@ -17,6 +21,8 @@ import '../../features/pdf_advanced/presentation/booklet_nup_screen.dart';
 import '../../features/pdf_advanced/presentation/pdf_header_footer_screen.dart';
 import '../../features/pdf_advanced/presentation/pdf_organizer_screen.dart';
 import '../../features/pdf_advanced/presentation/sensitive_redact_screen.dart';
+import '../../features/pdf_annotator/presentation/pdf_annotator_screen.dart';
+import '../../features/pdf_compare/presentation/pdf_compare_screen.dart';
 import '../../features/pdf_security/presentation/pdf_security_screen.dart';
 import '../../features/pdf_toolkit/presentation/pdf_merge_screen.dart';
 import '../../features/pdf_toolkit/presentation/pdf_sign_watermark_screen.dart';
@@ -31,9 +37,11 @@ import '../../features/settings/presentation/app_lock_settings_screen.dart';
 import '../../features/smart_scan_modes/presentation/book_split_screen.dart';
 import '../../features/smart_scan_modes/presentation/searchable_pdf_screen.dart';
 import '../../features/smart_scan_modes/presentation/whiteboard_filter_screen.dart';
+import '../../features/templates/presentation/templates_hub_screen.dart';
 import '../../features/tools/domain/tool_definition.dart';
 import '../../features/tools/presentation/tool_placeholder_screen.dart';
 import '../../features/tools/presentation/tools_screen.dart';
+import '../../features/wifi_transfer/presentation/wifi_transfer_screen.dart';
 import 'app_routes.dart';
 
 /// Centralized route generator for DocForge Offline.
@@ -214,6 +222,49 @@ abstract final class AppRouter {
         return MaterialPageRoute<void>(
           settings: settings,
           builder: (_) => const WhiteboardFilterScreen(),
+        );
+      case AppRoutes.wifiTransfer:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const WifiTransferScreen(),
+        );
+      case AppRoutes.businessCardScanner:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const BusinessCardScreen(),
+        );
+      case AppRoutes.expenseTracker:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const ExpenseTrackerScreen(),
+        );
+      case AppRoutes.pdfAnnotator:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const PdfAnnotatorScreen(),
+        );
+      case AppRoutes.documentTemplates:
+        final initialTab = settings.arguments is int
+            ? settings.arguments as int
+            : 0;
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => TemplatesHubScreen(initialTab: initialTab),
+        );
+      case AppRoutes.pdfCompare:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const PdfCompareScreen(),
+        );
+      case AppRoutes.backupRestore:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const BackupRestoreScreen(),
+        );
+      case AppRoutes.headerFooterEditor:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const HeaderFooterEditorScreen(),
         );
       default:
         final tool = ToolCatalog.byRoute(routeName);

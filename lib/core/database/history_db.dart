@@ -144,6 +144,67 @@ class DocumentReminder {
   }
 }
 
+/// Offline receipt / expense record persisted in SQLite `expenses`.
+class ExpenseRecord {
+  const ExpenseRecord({
+    this.id,
+    required this.merchantName,
+    required this.date,
+    required this.category,
+    required this.totalAmount,
+    this.receiptPath = '',
+  });
+
+  final int? id;
+  final String merchantName;
+  final DateTime date;
+  final String category;
+  final double totalAmount;
+  final String receiptPath;
+
+  factory ExpenseRecord.fromMap(Map<String, Object?> map) {
+    final rawAmount = map['totalAmount'];
+    return ExpenseRecord(
+      id: map['id'] as int?,
+      merchantName: map['merchantName'] as String? ?? 'Unknown Merchant',
+      date:
+          DateTime.tryParse(map['date'] as String? ?? '') ?? DateTime.now(),
+      category: map['category'] as String? ?? 'Other',
+      totalAmount: rawAmount is num ? rawAmount.toDouble() : 0.0,
+      receiptPath: map['receiptPath'] as String? ?? '',
+    );
+  }
+
+  Map<String, Object?> toMap() {
+    return <String, Object?>{
+      if (id != null) 'id': id,
+      'merchantName': merchantName,
+      'date': date.toIso8601String(),
+      'category': category,
+      'totalAmount': totalAmount,
+      'receiptPath': receiptPath,
+    };
+  }
+
+  ExpenseRecord copyWith({
+    int? id,
+    String? merchantName,
+    DateTime? date,
+    String? category,
+    double? totalAmount,
+    String? receiptPath,
+  }) {
+    return ExpenseRecord(
+      id: id ?? this.id,
+      merchantName: merchantName ?? this.merchantName,
+      date: date ?? this.date,
+      category: category ?? this.category,
+      totalAmount: totalAmount ?? this.totalAmount,
+      receiptPath: receiptPath ?? this.receiptPath,
+    );
+  }
+}
+
 /// Offline SQLite helper storing metadata for every generated output file.
 class HistoryDb {
   HistoryDb({String? customDbPath, DatabaseFactory? customFactory})
@@ -153,8 +214,9 @@ class HistoryDb {
   static const String tableName = 'history_files';
   static const String settingsTable = 'app_settings';
   static const String remindersTable = 'document_reminders';
+  static const String expensesTable = 'expenses';
   static const String _dbFileName = 'docforge_offline.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
 
   final String? _customDbPath;
   final DatabaseFactory? _customFactory;
@@ -212,6 +274,16 @@ class HistoryDb {
               createdAt TEXT NOT NULL
             )
           ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $expensesTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              merchantName TEXT NOT NULL,
+              date TEXT NOT NULL,
+              category TEXT NOT NULL,
+              totalAmount REAL NOT NULL,
+              receiptPath TEXT NOT NULL DEFAULT ''
+            )
+          ''');
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           if (oldVersion < 2) {
@@ -236,6 +308,18 @@ class HistoryDb {
               )
             ''');
           }
+          if (oldVersion < 4) {
+            await db.execute('''
+              CREATE TABLE IF NOT EXISTS $expensesTable (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                merchantName TEXT NOT NULL,
+                date TEXT NOT NULL,
+                category TEXT NOT NULL,
+                totalAmount REAL NOT NULL,
+                receiptPath TEXT NOT NULL DEFAULT ''
+              )
+            ''');
+          }
         },
         onOpen: (db) async {
           await db.execute('''
@@ -254,6 +338,16 @@ class HistoryDb {
               notify15Days INTEGER NOT NULL DEFAULT 1,
               notify1Day INTEGER NOT NULL DEFAULT 1,
               createdAt TEXT NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $expensesTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              merchantName TEXT NOT NULL,
+              date TEXT NOT NULL,
+              category TEXT NOT NULL,
+              totalAmount REAL NOT NULL,
+              receiptPath TEXT NOT NULL DEFAULT ''
             )
           ''');
         },
@@ -398,6 +492,164 @@ class HistoryDb {
       where: 'historyId = ?',
       whereArgs: [historyId],
     );
+  }
+
+  /// Inserts a new scanned receipt / expense record in SQLite `expenses`.
+  Future<ExpenseRecord> insertExpense(ExpenseRecord expense) async {
+    final db = await database;
+    final id = await db.insert(
+      expensesTable,
+      expense.toMap()..remove('id'),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    return expense.copyWith(id: id);
+  }
+
+  /// Updates an existing expense record.
+  Future<int> updateExpense(ExpenseRecord expense) async {
+    if (expense.id == null) return 0;
+    final db = await database;
+    return db.update(
+      expensesTable,
+      expense.toMap()..remove('id'),
+      where: 'id = ?',
+      whereArgs: [expense.id],
+    );
+  }
+
+  /// Returns all expense records ordered newest first.
+  Future<List<ExpenseRecord>> getAllExpenses() async {
+    final db = await database;
+    final rows = await db.query(
+      expensesTable,
+      orderBy: 'date DESC, id DESC',
+    );
+    return rows.map(ExpenseRecord.fromMap).toList(growable: false);
+  }
+
+  /// Returns all expense records falling inside [yearMonth].
+  Future<List<ExpenseRecord>> getExpensesForMonth(DateTime yearMonth) async {
+    final all = await getAllExpenses();
+    return all
+        .where(
+          (e) =>
+              e.date.year == yearMonth.year && e.date.month == yearMonth.month,
+        )
+        .toList(growable: false);
+  }
+
+  /// Deletes an expense record by [id].
+  Future<int> deleteExpense(int id) async {
+    final db = await database;
+    return db.delete(expensesTable, where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// Exports all SQLite tables (`history_files`, `app_settings`,
+  /// `document_reminders`, `expenses`) as a portable JSON-serializable snapshot.
+  Future<Map<String, List<Map<String, Object?>>>> exportAllTables() async {
+    final db = await database;
+    final historyRows = await db.query(tableName, orderBy: 'id ASC');
+    final settingRows = await db.query(settingsTable);
+    final reminderRows = await db.query(remindersTable, orderBy: 'id ASC');
+    final expenseRows = await db.query(expensesTable, orderBy: 'id ASC');
+
+    return <String, List<Map<String, Object?>>>{
+      tableName: historyRows
+          .map((r) => Map<String, Object?>.from(r))
+          .toList(growable: false),
+      settingsTable: settingRows
+          .map((r) => Map<String, Object?>.from(r))
+          .toList(growable: false),
+      remindersTable: reminderRows
+          .map((r) => Map<String, Object?>.from(r))
+          .toList(growable: false),
+      expensesTable: expenseRows
+          .map((r) => Map<String, Object?>.from(r))
+          .toList(growable: false),
+    };
+  }
+
+  /// Replaces all SQLite tables from a restored backup snapshot inside a
+  /// single transaction, re-mapping file paths to [remappedDocsDir].
+  Future<void> restoreAllTables(
+    Map<String, dynamic> snapshot, {
+    required String remappedDocsDir,
+  }) async {
+    final db = await database;
+
+    String remapPath(String oldPath) {
+      if (oldPath.trim().isEmpty) return '';
+      final normalized = oldPath.replaceAll('\\', '/');
+      const markerOutputs = 'DocForgeOutputs/';
+      const markerSigs = 'DocForgeSignatures/';
+      final idxOut = normalized.indexOf(markerOutputs);
+      if (idxOut != -1) {
+        final tail = normalized.substring(idxOut).split('/');
+        return p.joinAll(<String>[remappedDocsDir, ...tail]);
+      }
+      final idxSig = normalized.indexOf(markerSigs);
+      if (idxSig != -1) {
+        final tail = normalized.substring(idxSig).split('/');
+        return p.joinAll(<String>[remappedDocsDir, ...tail]);
+      }
+      return p.join(remappedDocsDir, 'DocForgeOutputs', p.basename(normalized));
+    }
+
+    await db.transaction((txn) async {
+      await txn.delete(remindersTable);
+      await txn.delete(tableName);
+      await txn.delete(settingsTable);
+      await txn.delete(expensesTable);
+
+      final historyList =
+          (snapshot[tableName] as List<dynamic>? ?? const <dynamic>[])
+              .cast<Map<String, dynamic>>();
+      for (final row in historyList) {
+        final copy = Map<String, Object?>.from(row);
+        copy['filePath'] = remapPath((copy['filePath'] as String?) ?? '');
+        await txn.insert(
+          tableName,
+          copy,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      final settingsList =
+          (snapshot[settingsTable] as List<dynamic>? ?? const <dynamic>[])
+              .cast<Map<String, dynamic>>();
+      for (final row in settingsList) {
+        await txn.insert(
+          settingsTable,
+          Map<String, Object?>.from(row),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      final remindersList =
+          (snapshot[remindersTable] as List<dynamic>? ?? const <dynamic>[])
+              .cast<Map<String, dynamic>>();
+      for (final row in remindersList) {
+        await txn.insert(
+          remindersTable,
+          Map<String, Object?>.from(row),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      final expensesList =
+          (snapshot[expensesTable] as List<dynamic>? ?? const <dynamic>[])
+              .cast<Map<String, dynamic>>();
+      for (final row in expensesList) {
+        final copy = Map<String, Object?>.from(row);
+        final rawReceipt = (copy['receiptPath'] as String?) ?? '';
+        copy['receiptPath'] = rawReceipt.isEmpty ? '' : remapPath(rawReceipt);
+        await txn.insert(
+          expensesTable,
+          copy,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
   }
 
   /// Returns the sum of all logged file sizes in bytes.

@@ -56,4 +56,22 @@ abstract final class AppRoutes {
   static const String searchablePdf = '/tools/searchable-pdf';
   static const String bookSplitMode = '/tools/book-split';
   static const String whiteboardFilter = '/tools/whiteboard-filter';
+
+  // Phase 15: Offline Wi-Fi File Transfer
+  static const String wifiTransfer = '/tools/wifi-transfer';
+
+  // Phase 16: Visiting Card & Expense Receipt Scanners
+  static const String businessCardScanner = '/tools/business-card';
+  static const String expenseTracker = '/tools/expense-tracker';
+
+  // Phase 17: PDF Highlighter & Document Templates
+  static const String pdfAnnotator = '/tools/pdf-annotator';
+  static const String documentTemplates = '/tools/templates';
+
+  // Phase 18: PDF Compare & Encrypted Backup / Restore
+  static const String pdfCompare = '/tools/pdf-compare';
+  static const String backupRestore = '/tools/backup-restore';
+
+  // Header & Footer Editor (PDF & Image)
+  static const String headerFooterEditor = '/tools/header-footer-editor';
 }

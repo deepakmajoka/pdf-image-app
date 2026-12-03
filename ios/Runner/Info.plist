@@ -53,6 +53,10 @@
 		<string>DocForge Offline saves processed images locally to your photo library when you choose to export them.</string>
 		<key>NSFaceIDUsageDescription</key>
 		<string>DocForge Offline uses Face ID to protect your offline documents with local app lock.</string>
+		<key>NSLocalNetworkUsageDescription</key>
+		<string>DocForge Offline uses your local Wi-Fi network so you can transfer documents directly between your phone and computer offline.</string>
+		<key>NSContactsUsageDescription</key>
+		<string>DocForge Offline needs Contacts access so you can save scanned visiting cards directly to your address book offline.</string>
 		<key>UIStatusBarHidden</key>
 		<false/>
 	</dict>

@@ -257,6 +257,20 @@ class AppLockSettingsScreen extends ConsumerWidget {
             const SizedBox(height: 14),
             Card(
               child: ListTile(
+                leading: const Icon(Icons.enhanced_encryption_outlined),
+                title: const Text('Encrypted Backup & Restore'),
+                subtitle: const Text(
+                  'Export or restore all documents & SQLite database offline (.dfbak)',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () {
+                  Navigator.of(context).pushNamed(AppRoutes.backupRestore);
+                },
+              ),
+            ),
+            const SizedBox(height: 14),
+            Card(
+              child: ListTile(
                 leading: const Icon(Icons.verified_user_outlined),
                 title: const Text('About, Offline Guarantee & Privacy'),
                 subtitle: const Text(

@@ -505,6 +505,145 @@ abstract final class ToolCatalog {
       ],
     ),
 
+    // Phase 15: Offline Local Wi-Fi File Transfer (grouped under Converters)
+    ToolDefinition(
+      id: 'wifi_transfer',
+      title: 'Wi-Fi File Transfer',
+      shortTitle: 'Wi-Fi Share',
+      subtitle: 'Offline LAN browser transfer & QR between phone and PC',
+      category: ToolCategory.converters,
+      route: AppRoutes.wifiTransfer,
+      icon: Icons.wifi_tethering_rounded,
+      accentColor: AppColors.tealAccent,
+      phase: 15,
+      isReady: true,
+      plannedCapabilities: [
+        'Embedded local HTTP server with auto port fallback (8080)',
+        'Download phone PDFs/Images & upload from PC browser over LAN',
+      ],
+    ),
+
+    // Phase 16: Visiting Card & Expense Receipt Scanners (grouped under Scan & Identity)
+    ToolDefinition(
+      id: 'business_card_scanner',
+      title: 'Visiting Card Scanner',
+      shortTitle: 'Biz Card',
+      subtitle: 'Scan business cards → Save to Phone Contacts or .VCF',
+      category: ToolCategory.scanAndId,
+      route: AppRoutes.businessCardScanner,
+      icon: Icons.contact_page_rounded,
+      accentColor: AppColors.indigoPrimary,
+      phase: 16,
+      isReady: true,
+      plannedCapabilities: [
+        'Offline ML Kit OCR + RegEx extraction for Name, Phones, Email, URL & Company',
+        'Save directly to Phone Contacts or export .vcf card cleanly',
+      ],
+    ),
+    ToolDefinition(
+      id: 'expense_tracker',
+      title: 'Receipt & Expense Tracker',
+      shortTitle: 'Expenses',
+      subtitle: 'Scan bills, track SQLite monthly totals & export PDF/CSV',
+      category: ToolCategory.scanAndId,
+      route: AppRoutes.expenseTracker,
+      icon: Icons.receipt_long_rounded,
+      accentColor: AppColors.scannerEmerald,
+      phase: 16,
+      isReady: true,
+      plannedCapabilities: [
+        'Auto-extracts merchant, date & total amount from receipts offline',
+        'Monthly spend totals + 1-tap PDF & CSV expense report export',
+      ],
+    ),
+
+    // Phase 17: PDF Highlighter & Instant Document Templates
+    ToolDefinition(
+      id: 'pdf_annotator',
+      title: 'PDF Highlighter & Markup',
+      shortTitle: 'Annotate PDF',
+      subtitle: 'Draw highlights, pen ink, sticky callouts & erase offline',
+      category: ToolCategory.pdfToolkit,
+      route: AppRoutes.pdfAnnotator,
+      icon: Icons.draw_rounded,
+      accentColor: AppColors.pdfRed,
+      phase: 17,
+      isReady: true,
+      plannedCapabilities: [
+        'Translucent Yellow, Green & Pink highlighters + Fine Pen & Eraser',
+        'Draggable sticky text callouts flattened cleanly into a new PDF',
+      ],
+    ),
+    ToolDefinition(
+      id: 'document_templates',
+      title: 'GST, HRA & Resume Templates',
+      shortTitle: 'Templates',
+      subtitle: 'Generate GST Tax Invoices, HRA Rent Receipts & ATS Resumes',
+      category: ToolCategory.converters,
+      route: AppRoutes.documentTemplates,
+      icon: Icons.article_outlined,
+      accentColor: AppColors.indigoPrimary,
+      phase: 17,
+      isReady: true,
+      plannedCapabilities: [
+        'GST Invoice with CGST/SGST/IGST, total in words & signature',
+        'HRA Rent Receipt (PAN & stamp box) + ATS-friendly Resume PDF',
+      ],
+    ),
+
+    // Phase 18: PDF Text Compare & Encrypted Backup / Restore
+    ToolDefinition(
+      id: 'pdf_compare',
+      title: 'Offline PDF Compare',
+      shortTitle: 'Compare PDF',
+      subtitle: 'Spot added (green) & removed (red) lines across 2 PDFs',
+      category: ToolCategory.pdfToolkit,
+      route: AppRoutes.pdfCompare,
+      icon: Icons.compare_rounded,
+      accentColor: AppColors.imageBlue,
+      phase: 18,
+      isReady: true,
+      plannedCapabilities: [
+        'Offline text extraction per page & Myers/LCS diff highlighting',
+        'Downloadable Comparison Summary PDF report',
+      ],
+    ),
+    ToolDefinition(
+      id: 'backup_restore',
+      title: 'Encrypted Backup & Restore',
+      shortTitle: 'Backup Vault',
+      subtitle: 'AES-256 encrypted export/restore of SQLite DB & all documents',
+      category: ToolCategory.security,
+      route: AppRoutes.backupRestore,
+      icon: Icons.enhanced_encryption_rounded,
+      accentColor: AppColors.securityAmber,
+      phase: 18,
+      isReady: true,
+      plannedCapabilities: [
+        'Packs SQLite history, expenses, reminders & saved files in .dfbak',
+        'AES-256-GCM + PBKDF2 password protection & cross-device restore',
+      ],
+    ),
+
+    // Header & Footer Editor (PDF & Image)
+    ToolDefinition(
+      id: 'header_footer_editor',
+      title: 'Header & Footer Editor (PDF & Image)',
+      shortTitle: 'Margin Edit',
+      subtitle: 'Remove, replace, or add PDF/image headers & footers visually',
+      category: ToolCategory.pdfToolkit,
+      route: AppRoutes.headerFooterEditor,
+      icon: Icons.vertical_align_center_rounded,
+      accentColor: AppColors.pdfRed,
+      phase: 19,
+      isReady: true,
+      plannedCapabilities: [
+        'Draggable Top & Bottom margin zone guides (0–25%) on live preview',
+        'Mode A Blank/Erase (White or Auto-Match BG), Mode B Replace, Mode C Add',
+        'Dynamic {page}/{total} numbering, All/Current/Custom range & PDF/JPG/PNG export',
+      ],
+    ),
+
     // Phase 11: Internet-Guarded Online Tools
     ToolDefinition(
       id: 'webpage_pdf',
