@@ -74,4 +74,7 @@ abstract final class AppRoutes {
 
   // Header & Footer Editor (PDF & Image)
   static const String headerFooterEditor = '/tools/header-footer-editor';
+
+  // PDF to Hindi MS Word (.docx)
+  static const String pdfToWord = '/tools/pdf-to-word';
 }

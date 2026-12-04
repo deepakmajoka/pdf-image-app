@@ -65,7 +65,48 @@ enum MarginTextColorPreset {
   final int colorValue;
 }
 
-/// Complete immutable configuration for editing Header & Footer margins.
+/// Normalized (`0.0 .. 1.0`) manual whiteout rectangle drawn on the page preview.
+class ManualBlankBox {
+  const ManualBlankBox({
+    required this.leftFrac,
+    required this.topFrac,
+    required this.rightFrac,
+    required this.bottomFrac,
+    this.pageNumber,
+  });
+
+  final double leftFrac;
+  final double topFrac;
+  final double rightFrac;
+  final double bottomFrac;
+
+  /// When `null`, applies on all targeted pages; otherwise only on [pageNumber].
+  final int? pageNumber;
+
+  ManualBlankBox normalized() {
+    final l = math.min(leftFrac, rightFrac).clamp(0.0, 1.0);
+    final r = math.max(leftFrac, rightFrac).clamp(0.0, 1.0);
+    final t = math.min(topFrac, bottomFrac).clamp(0.0, 1.0);
+    final b = math.max(topFrac, bottomFrac).clamp(0.0, 1.0);
+    return ManualBlankBox(
+      leftFrac: l,
+      topFrac: t,
+      rightFrac: r,
+      bottomFrac: b,
+      pageNumber: pageNumber,
+    );
+  }
+
+  Map<String, Object?> toWireMap() => <String, Object?>{
+    'l': leftFrac,
+    't': topFrac,
+    'r': rightFrac,
+    'b': bottomFrac,
+    'p': pageNumber,
+  };
+}
+
+/// Complete immutable configuration for editing Header & Footer margins and watermarks.
 class HeaderFooterEditorConfig {
   const HeaderFooterEditorConfig({
     this.mode = HeaderFooterActionMode.replace,
@@ -82,6 +123,9 @@ class HeaderFooterEditorConfig {
     this.scopeMode = PageScopeMode.allPages,
     this.currentPage = 1,
     this.customRangeExpression = '1',
+    this.removeWatermark = false,
+    this.watermarkStrength = 0.55,
+    this.manualBlankBoxes = const <ManualBlankBox>[],
   });
 
   final HeaderFooterActionMode mode;
@@ -106,6 +150,15 @@ class HeaderFooterEditorConfig {
   final PageScopeMode scopeMode;
   final int currentPage;
   final String customRangeExpression;
+
+  /// Enables smart luminance/chroma threshold watermark blanking (`#FFFFFF`).
+  final bool removeWatermark;
+
+  /// Aggressiveness (`0.0 .. 1.0`) of watermark whitening while keeping dark text sharp.
+  final double watermarkStrength;
+
+  /// User-drawn whiteout eraser rectangles for stubborn logo/stamp watermarks.
+  final List<ManualBlankBox> manualBlankBoxes;
 }
 
 /// Input page descriptor (either from PDF raster or image file).
@@ -128,12 +181,14 @@ class HeaderFooterExportResult {
   const HeaderFooterExportResult({
     this.pdfBytes,
     this.imagePages = const <({int pageNumber, Uint8List bytes})>[],
+    this.cleanedPages = const <EditableMarginPage>[],
     required this.totalPages,
     required this.editedPagesCount,
   });
 
   final Uint8List? pdfBytes;
   final List<({int pageNumber, Uint8List bytes})> imagePages;
+  final List<EditableMarginPage> cleanedPages;
   final int totalPages;
   final int editedPagesCount;
 }
@@ -185,6 +240,55 @@ class HeaderFooterEditorService {
     return Isolate.run(() => _sampleBackgroundSync(imageBytes));
   }
 
+  /// Renders a live cleaned preview image (applying Watermark Blanker,
+  /// Top/Bottom margin blanking, and Manual Blank Boxes) on a background isolate.
+  Future<Uint8List> renderCleanedPreviewPage({
+    required Uint8List imageBytes,
+    required HeaderFooterEditorConfig config,
+    required int pageNumber,
+  }) async {
+    final shouldErase = config.mode != HeaderFooterActionMode.addOnly;
+    final topFrac = shouldErase ? config.topHeaderFraction.clamp(0.0, 0.25) : 0.0;
+    final bottomFrac = shouldErase
+        ? config.bottomFooterFraction.clamp(0.0, 0.25)
+        : 0.0;
+    final boxMaps = config.manualBlankBoxes
+        .where((b) => b.pageNumber == null || b.pageNumber == pageNumber)
+        .map((b) => b.normalized().toWireMap())
+        .toList(growable: false);
+
+    final result = await Isolate.run(
+      () => _cleanPageImageSync(
+        imageBytes: imageBytes,
+        topFraction: topFrac,
+        bottomFraction: bottomFrac,
+        autoMatchBackground: config.autoMatchBackground,
+        explicitColorValue: config.fillColorValue,
+        removeWatermark: config.removeWatermark,
+        watermarkStrength: config.watermarkStrength.clamp(0.0, 1.0),
+        blankBoxes: boxMaps,
+      ),
+    );
+    return result.bytes;
+  }
+
+  /// Exposes static watermark blanking synchronously for batch isolate pipelines.
+  static Uint8List cleanWatermarkOnBytesSync(
+    Uint8List imageBytes, {
+    required double strength,
+  }) {
+    return _cleanPageImageSync(
+      imageBytes: imageBytes,
+      topFraction: 0.0,
+      bottomFraction: 0.0,
+      autoMatchBackground: false,
+      explicitColorValue: 0xFFFFFFFF,
+      removeWatermark: true,
+      watermarkStrength: strength.clamp(0.0, 1.0),
+      blankBoxes: const <Map<String, Object?>>[],
+    ).bytes;
+  }
+
   /// Edits a local multi-page PDF sequentially (OOM-safe `page.close()` per page)
   /// and exports either a permanently flattened PDF or JPG/PNG images.
   Future<HeaderFooterExportResult> processPdf({
@@ -215,8 +319,9 @@ class HeaderFooterEditorService {
           final heightPt =
               page.height > 0 ? page.height : PdfPageFormat.a4.height;
 
-          var targetW = math.max(1, (widthPt * 2.0).round());
-          var targetH = math.max(1, (heightPt * 2.0).round());
+          final renderScale = config.removeWatermark ? 3.2 : 2.0;
+          var targetW = math.max(1, (widthPt * renderScale).round());
+          var targetH = math.max(1, (heightPt * renderScale).round());
           final maxSide = math.max(targetW, targetH);
           if (maxSide > _maxRenderDimension) {
             final ratio = _maxRenderDimension / maxSide;
@@ -299,15 +404,29 @@ class HeaderFooterEditorService {
 
       var processedBytes = page.imageBytes;
       var fillColor = config.fillColorValue;
+      final pageBoxes = config.manualBlankBoxes
+          .where((b) => b.pageNumber == null || b.pageNumber == page.pageNumber)
+          .map((b) => b.normalized().toWireMap())
+          .toList(growable: false);
+      final hasPixelWork =
+          isTarget &&
+          ((shouldErase && (topFrac > 0.001 || bottomFrac > 0.001)) ||
+              (config.removeWatermark && config.watermarkStrength > 0.001) ||
+              pageBoxes.isNotEmpty);
 
-      if (isTarget && shouldErase && (topFrac > 0.001 || bottomFrac > 0.001)) {
+      if (hasPixelWork) {
+        final effTop = shouldErase ? topFrac : 0.0;
+        final effBottom = shouldErase ? bottomFrac : 0.0;
         final result = await Isolate.run(
-          () => _eraseMarginsOnImageSync(
+          () => _cleanPageImageSync(
             imageBytes: page.imageBytes,
-            topFraction: topFrac,
-            bottomFraction: bottomFrac,
+            topFraction: effTop,
+            bottomFraction: effBottom,
             autoMatchBackground: config.autoMatchBackground,
             explicitColorValue: config.fillColorValue,
+            removeWatermark: config.removeWatermark,
+            watermarkStrength: config.watermarkStrength.clamp(0.0, 1.0),
+            blankBoxes: pageBoxes,
           ),
         );
         processedBytes = result.bytes;
@@ -426,15 +545,18 @@ class HeaderFooterEditorService {
 
     final composedPdfBytes = Uint8List.fromList(await composedDoc.save());
 
+    final cleanedList = prepared.map((e) => e.page).toList(growable: false);
+
     // Rasterize output via `printing` so both PDF & image exports are cleanly
     // flattened on device, with safe fallback to pixel-erased composition in VM tests.
     if (format == HeaderFooterOutputFormat.pdf) {
       final flattenedPdf = await _flattenPdfViaPrintingIfAvailable(
         composedPdfBytes,
-        pages: prepared.map((e) => e.page).toList(growable: false),
+        pages: cleanedList,
       );
       return HeaderFooterExportResult(
         pdfBytes: flattenedPdf,
+        cleanedPages: cleanedList,
         totalPages: totalPages,
         editedPagesCount: targetPages.length,
       );
@@ -442,12 +564,13 @@ class HeaderFooterEditorService {
 
     final rasterizedImages = await _rasterizeOutputImages(
       composedPdfBytes,
-      fallbackPages: prepared.map((e) => e.page).toList(growable: false),
+      fallbackPages: cleanedList,
       asPng: format == HeaderFooterOutputFormat.png,
     );
 
     return HeaderFooterExportResult(
       imagePages: rasterizedImages,
+      cleanedPages: cleanedList,
       totalPages: totalPages,
       editedPagesCount: targetPages.length,
     );
@@ -611,27 +734,72 @@ int _sampleBackgroundSync(Uint8List imageBytes) {
       (bVals[mid] & 0xFF);
 }
 
-({Uint8List bytes, int usedColorValue}) _eraseMarginsOnImageSync({
+({Uint8List bytes, int usedColorValue}) _cleanPageImageSync({
   required Uint8List imageBytes,
   required double topFraction,
   required double bottomFraction,
   required bool autoMatchBackground,
   required int explicitColorValue,
+  required bool removeWatermark,
+  required double watermarkStrength,
+  required List<Map<String, Object?>> blankBoxes,
 }) {
   final decoded = img.decodeImage(imageBytes);
   if (decoded == null) {
-    throw StateError('Unable to decode page image for margin editing.');
+    throw StateError('Unable to decode page image for cleaning.');
   }
   final canvas = img.bakeOrientation(decoded);
-  final usedColor = autoMatchBackground
-      ? _sampleBackgroundSync(imageBytes)
-      : explicitColorValue;
 
-  final r = (usedColor >> 16) & 0xFF;
-  final g = (usedColor >> 8) & 0xFF;
-  final b = usedColor & 0xFF;
-  final fillColor = img.ColorRgb8(r, g, b);
+  // 1. Smart Watermark Blanker (luminance + chroma threshold)
+  if (removeWatermark && watermarkStrength > 0.001) {
+    final s = watermarkStrength.clamp(0.0, 1.0);
+    // Faint/medium grey watermarks (luma >= greyCutoff, low saturation) -> #FFFFFF
+    final greyCutoff = (238.0 - 92.0 * s).round().clamp(120, 245);
+    // Colored diagonal/center stamps (chroma > 26 & luma >= colorCutoff) -> #FFFFFF
+    final colorCutoff = (205.0 - 95.0 * s).round().clamp(95, 220);
+    // Slight dark ink crispness floor so question/answer Devanagari strokes remain black
+    final darkFloor = (78.0 - 20.0 * s).round().clamp(45, 95);
 
+    final w = canvas.width;
+    final h = canvas.height;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final px = canvas.getPixel(x, y);
+        final r = px.r.toInt();
+        final g = px.g.toInt();
+        final b = px.b.toInt();
+        final maxC = math.max(r, math.max(g, b));
+        final minC = math.min(r, math.min(g, b));
+        final chroma = maxC - minC;
+        final luma = (0.299 * r + 0.587 * g + 0.114 * b);
+
+        final isGreyWatermark = chroma <= 26 && luma >= greyCutoff;
+        final isColorWatermark =
+            chroma > 26 && (luma >= colorCutoff || (s >= 0.35 && maxC >= colorCutoff + 20 && minC >= 70));
+
+        if (isGreyWatermark || isColorWatermark) {
+          canvas.setPixelRgb(x, y, 255, 255, 255);
+        } else if (luma <= darkFloor && chroma <= 32) {
+          // Reinforce dark body ink slightly against anti-aliased haloing
+          final boosted = math.max(0, (luma * 0.85).round());
+          canvas.setPixelRgb(x, y, boosted, boosted, boosted);
+        }
+      }
+    }
+  }
+
+  final usedColor = removeWatermark
+      ? 0xFFFFFFFF
+      : (autoMatchBackground
+            ? _sampleBackgroundSync(imageBytes)
+            : explicitColorValue);
+
+  final fr = (usedColor >> 16) & 0xFF;
+  final fg = (usedColor >> 8) & 0xFF;
+  final fb = usedColor & 0xFF;
+  final fillColor = img.ColorRgb8(fr, fg, fb);
+
+  // 2. Top Header Margin Erase
   final topH = (canvas.height * topFraction).round();
   if (topH > 0) {
     img.fillRect(
@@ -644,6 +812,7 @@ int _sampleBackgroundSync(Uint8List imageBytes) {
     );
   }
 
+  // 3. Bottom Footer Margin Erase
   final bottomH = (canvas.height * bottomFraction).round();
   if (bottomH > 0) {
     final startY = math.max(0, canvas.height - bottomH);
@@ -655,6 +824,36 @@ int _sampleBackgroundSync(Uint8List imageBytes) {
       y2: canvas.height - 1,
       color: fillColor,
     );
+  }
+
+  // 4. Custom Manual Blank Boxes (whiteout rectangles for logos/stamps)
+  if (blankBoxes.isNotEmpty) {
+    final boxColor = img.ColorRgb8(255, 255, 255);
+    for (final box in blankBoxes) {
+      final l = ((box['l'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
+      final t = ((box['t'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
+      final r = ((box['r'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
+      final b = ((box['b'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0);
+      final x1 = (math.min(l, r) * (canvas.width - 1)).round().clamp(
+        0,
+        canvas.width - 1,
+      );
+      final y1 = (math.min(t, b) * (canvas.height - 1)).round().clamp(
+        0,
+        canvas.height - 1,
+      );
+      final x2 = (math.max(l, r) * (canvas.width - 1)).round().clamp(
+        0,
+        canvas.width - 1,
+      );
+      final y2 = (math.max(t, b) * (canvas.height - 1)).round().clamp(
+        0,
+        canvas.height - 1,
+      );
+      if (x2 > x1 && y2 > y1) {
+        img.fillRect(canvas, x1: x1, y1: y1, x2: x2, y2: y2, color: boxColor);
+      }
+    }
   }
 
   return (

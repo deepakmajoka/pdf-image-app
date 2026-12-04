@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -19,6 +20,7 @@ import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../../pdf_advanced/services/pdf_advanced_service.dart';
+import '../../pdf_to_word/presentation/pdf_to_word_screen.dart';
 import '../services/header_footer_editor_service.dart';
 
 /// Offline Header & Footer Editor supporting multi-page PDFs and multi-image
@@ -59,6 +61,21 @@ class _HeaderFooterEditorScreenState
   int _textColorValue = MarginTextColorPreset.ink.colorValue;
   PageScopeMode _scopeMode = PageScopeMode.allPages;
 
+  // Watermark & Manual Box Blanker state
+  bool _removeWatermark = false;
+  double _watermarkStrength = 0.55;
+  final List<ManualBlankBox> _manualBlankBoxes = <ManualBlankBox>[];
+  bool _isDrawBoxMode = false;
+  bool _applyBoxToAllPages = true;
+  Offset? _dragStartFrac;
+  Offset? _dragCurrentFrac;
+
+  // Live Before / After split preview
+  bool _showBeforeAfterSplit = true;
+  double _splitFraction = 0.5;
+  Uint8List? _cleanedPreviewBytes;
+  Timer? _previewDebounce;
+
   // Busy & Export results
   bool _isBusy = false;
   String _busyMessage = 'Preparing preview...';
@@ -68,6 +85,7 @@ class _HeaderFooterEditorScreenState
 
   @override
   void dispose() {
+    _previewDebounce?.cancel();
     _headerCtrl.dispose();
     _footerCtrl.dispose();
     _rangeCtrl.dispose();
@@ -208,10 +226,12 @@ class _HeaderFooterEditorScreenState
                                       ),
                                   child: LayoutBuilder(
                                     builder: (context, constraints) {
+                                      final w = constraints.maxWidth;
                                       final h = constraints.maxHeight;
                                       final topH = h * _topFraction;
                                       final bottomH = h * _bottomFraction;
-                                      final fillColor = _autoMatchBackground
+                                      final fillColor = _autoMatchBackground &&
+                                              !_removeWatermark
                                           ? Color(_sampledBgColor)
                                           : Colors.white;
                                       final headerPreview = showStampControls
@@ -232,6 +252,16 @@ class _HeaderFooterEditorScreenState
                                                   totalPages: _totalPages,
                                                 )
                                           : '';
+                                      final hasCleaned =
+                                          _cleanedPreviewBytes != null;
+                                      final visibleBoxes = _manualBlankBoxes
+                                          .where(
+                                            (b) =>
+                                                b.pageNumber == null ||
+                                                b.pageNumber ==
+                                                    _currentPreviewPage,
+                                          )
+                                          .toList(growable: false);
 
                                       return Container(
                                         decoration: BoxDecoration(
@@ -243,171 +273,464 @@ class _HeaderFooterEditorScreenState
                                           ),
                                         ),
                                         clipBehavior: Clip.antiAlias,
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: [
-                                            Image.memory(
-                                              _activePreviewPage!.imageBytes,
-                                              fit: BoxFit.fill,
-                                            ),
-
-                                            // Top Header Shaded Highlight / Fill Preview
-                                            if (topH > 2)
-                                              Positioned(
-                                                left: 0,
-                                                right: 0,
-                                                top: 0,
-                                                height: topH,
-                                                child: Container(
-                                                  color: showFillControls
-                                                      ? fillColor.withValues(
-                                                          alpha: 0.78,
-                                                        )
-                                                      : AppColors.indigoPrimary
-                                                            .withValues(
-                                                              alpha: 0.14,
-                                                            ),
-                                                  padding: const EdgeInsets
-                                                      .symmetric(horizontal: 8),
-                                                  alignment: _flutterAlign(
-                                                    _alignment,
-                                                  ),
-                                                  child: headerPreview.isEmpty
-                                                      ? null
-                                                      : Text(
-                                                          headerPreview,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: TextStyle(
-                                                            color: Color(
-                                                              _textColorValue,
-                                                            ),
-                                                            fontSize:
-                                                                (_fontSize * 0.72)
-                                                                    .clamp(
-                                                                      7.0,
-                                                                      16.0,
-                                                                    ),
-                                                            fontWeight: _isBold
-                                                                ? FontWeight.bold
-                                                                : FontWeight
-                                                                      .normal,
-                                                          ),
-                                                        ),
-                                                ),
-                                              ),
-
-                                            // Bottom Footer Shaded Highlight / Fill Preview
-                                            if (bottomH > 2)
-                                              Positioned(
-                                                left: 0,
-                                                right: 0,
-                                                bottom: 0,
-                                                height: bottomH,
-                                                child: Container(
-                                                  color: showFillControls
-                                                      ? fillColor.withValues(
-                                                          alpha: 0.78,
-                                                        )
-                                                      : AppColors.indigoPrimary
-                                                            .withValues(
-                                                              alpha: 0.14,
-                                                            ),
-                                                  padding: const EdgeInsets
-                                                      .symmetric(horizontal: 8),
-                                                  alignment: _flutterAlign(
-                                                    _alignment,
-                                                  ),
-                                                  child: footerPreview.isEmpty
-                                                      ? null
-                                                      : Text(
-                                                          footerPreview,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: TextStyle(
-                                                            color: Color(
-                                                              _textColorValue,
-                                                            ),
-                                                            fontSize:
-                                                                (_fontSize * 0.72)
-                                                                    .clamp(
-                                                                      7.0,
-                                                                      16.0,
-                                                                    ),
-                                                            fontWeight: _isBold
-                                                                ? FontWeight.bold
-                                                                : FontWeight
-                                                                      .normal,
-                                                          ),
-                                                        ),
-                                                ),
-                                              ),
-
-                                            // Draggable Top Header Guide Bar
-                                            Positioned(
-                                              left: 0,
-                                              right: 0,
-                                              top: (topH - 12).clamp(
-                                                0.0,
-                                                h - 24,
-                                              ),
-                                              height: 24,
-                                              child: GestureDetector(
-                                                behavior:
-                                                    HitTestBehavior.opaque,
-                                                onVerticalDragUpdate: (d) {
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onPanStart: _isDrawBoxMode
+                                              ? (d) {
+                                                  final rel = Offset(
+                                                    (d.localPosition.dx / w)
+                                                        .clamp(0.0, 1.0),
+                                                    (d.localPosition.dy / h)
+                                                        .clamp(0.0, 1.0),
+                                                  );
                                                   setState(() {
-                                                    _topFraction =
-                                                        (_topFraction +
-                                                                d.delta.dy / h)
-                                                            .clamp(0.0, 0.25);
+                                                    _dragStartFrac = rel;
+                                                    _dragCurrentFrac = rel;
                                                   });
-                                                },
-                                                child: _GuideBar(
-                                                  color: AppColors.pdfRed,
-                                                  label:
-                                                      'Header ${(_topFraction * 100).round()}%',
-                                                ),
-                                              ),
-                                            ),
-
-                                            // Draggable Bottom Footer Guide Bar
-                                            Positioned(
-                                              left: 0,
-                                              right: 0,
-                                              bottom: (bottomH - 12).clamp(
-                                                0.0,
-                                                h - 24,
-                                              ),
-                                              height: 24,
-                                              child: GestureDetector(
-                                                behavior:
-                                                    HitTestBehavior.opaque,
-                                                onVerticalDragUpdate: (d) {
+                                                }
+                                              : null,
+                                          onPanUpdate: _isDrawBoxMode
+                                              ? (d) {
                                                   setState(() {
-                                                    _bottomFraction =
-                                                        (_bottomFraction -
-                                                                d.delta.dy / h)
-                                                            .clamp(0.0, 0.25);
+                                                    _dragCurrentFrac = Offset(
+                                                      (d.localPosition.dx / w)
+                                                          .clamp(0.0, 1.0),
+                                                      (d.localPosition.dy / h)
+                                                          .clamp(0.0, 1.0),
+                                                    );
                                                   });
-                                                },
-                                                child: _GuideBar(
-                                                  color:
-                                                      AppColors.indigoPrimary,
-                                                  label:
-                                                      'Footer ${(_bottomFraction * 100).round()}%',
-                                                ),
+                                                }
+                                              : null,
+                                          onPanEnd: _isDrawBoxMode
+                                              ? (_) {
+                                                  final start = _dragStartFrac;
+                                                  final end = _dragCurrentFrac;
+                                                  if (start != null &&
+                                                      end != null) {
+                                                    final box = ManualBlankBox(
+                                                      leftFrac: start.dx,
+                                                      topFrac: start.dy,
+                                                      rightFrac: end.dx,
+                                                      bottomFrac: end.dy,
+                                                      pageNumber:
+                                                          _applyBoxToAllPages
+                                                          ? null
+                                                          : _currentPreviewPage,
+                                                    ).normalized();
+                                                    if ((box.rightFrac -
+                                                                box.leftFrac) >
+                                                            0.015 &&
+                                                        (box.bottomFrac -
+                                                                box.topFrac) >
+                                                            0.015) {
+                                                      _manualBlankBoxes.add(
+                                                        box,
+                                                      );
+                                                      _scheduleCleanedPreviewRefresh();
+                                                    }
+                                                  }
+                                                  setState(() {
+                                                    _dragStartFrac = null;
+                                                    _dragCurrentFrac = null;
+                                                  });
+                                                }
+                                              : null,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              // Base Before (or full After when split disabled)
+                                              Image.memory(
+                                                (_showBeforeAfterSplit ||
+                                                        !hasCleaned)
+                                                    ? _activePreviewPage!
+                                                          .imageBytes
+                                                    : _cleanedPreviewBytes!,
+                                                fit: BoxFit.fill,
                                               ),
-                                            ),
-                                          ],
+
+                                              // Before/After Right Split Pane
+                                              if (_showBeforeAfterSplit &&
+                                                  hasCleaned)
+                                                ClipRect(
+                                                  clipper: _RightHalfClipper(
+                                                    _splitFraction,
+                                                  ),
+                                                  child: Image.memory(
+                                                    _cleanedPreviewBytes!,
+                                                    fit: BoxFit.fill,
+                                                  ),
+                                                ),
+
+                                              // Custom Blank Boxes visual overlays
+                                              for (final box in visibleBoxes)
+                                                Positioned(
+                                                  left: box.leftFrac * w,
+                                                  top: box.topFrac * h,
+                                                  width:
+                                                      (box.rightFrac -
+                                                          box.leftFrac) *
+                                                      w,
+                                                  height:
+                                                      (box.bottomFrac -
+                                                          box.topFrac) *
+                                                      h,
+                                                  child: Container(
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.55,
+                                                          ),
+                                                      border: Border.all(
+                                                        color:
+                                                            AppColors.pdfRed,
+                                                        width: 1.3,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+
+                                              if (_dragStartFrac != null &&
+                                                  _dragCurrentFrac != null)
+                                                Positioned(
+                                                  left:
+                                                      math.min(
+                                                        _dragStartFrac!.dx,
+                                                        _dragCurrentFrac!.dx,
+                                                      ) *
+                                                      w,
+                                                  top:
+                                                      math.min(
+                                                        _dragStartFrac!.dy,
+                                                        _dragCurrentFrac!.dy,
+                                                      ) *
+                                                      h,
+                                                  width:
+                                                      (_dragStartFrac!.dx -
+                                                              _dragCurrentFrac!
+                                                                  .dx)
+                                                          .abs() *
+                                                      w,
+                                                  height:
+                                                      (_dragStartFrac!.dy -
+                                                              _dragCurrentFrac!
+                                                                  .dy)
+                                                          .abs() *
+                                                      h,
+                                                  child: Container(
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.72,
+                                                          ),
+                                                      border: Border.all(
+                                                        color: AppColors
+                                                            .indigoPrimary,
+                                                        width: 1.8,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+
+                                              // Top Header Shaded Highlight / Fill Preview
+                                              if (topH > 2)
+                                                Positioned(
+                                                  left: 0,
+                                                  right: 0,
+                                                  top: 0,
+                                                  height: topH,
+                                                  child: Container(
+                                                    color: showFillControls
+                                                        ? fillColor.withValues(
+                                                            alpha: 0.78,
+                                                          )
+                                                        : AppColors
+                                                              .indigoPrimary
+                                                              .withValues(
+                                                                alpha: 0.14,
+                                                              ),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 8,
+                                                    ),
+                                                    alignment: _flutterAlign(
+                                                      _alignment,
+                                                    ),
+                                                    child: headerPreview.isEmpty
+                                                        ? null
+                                                        : Text(
+                                                            headerPreview,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              color: Color(
+                                                                _textColorValue,
+                                                              ),
+                                                              fontSize:
+                                                                  (_fontSize *
+                                                                          0.72)
+                                                                      .clamp(
+                                                                        7.0,
+                                                                        16.0,
+                                                                      ),
+                                                              fontWeight:
+                                                                  _isBold
+                                                                  ? FontWeight
+                                                                        .bold
+                                                                  : FontWeight
+                                                                        .normal,
+                                                            ),
+                                                          ),
+                                                  ),
+                                                ),
+
+                                              // Bottom Footer Shaded Highlight / Fill Preview
+                                              if (bottomH > 2)
+                                                Positioned(
+                                                  left: 0,
+                                                  right: 0,
+                                                  bottom: 0,
+                                                  height: bottomH,
+                                                  child: Container(
+                                                    color: showFillControls
+                                                        ? fillColor.withValues(
+                                                            alpha: 0.78,
+                                                          )
+                                                        : AppColors
+                                                              .indigoPrimary
+                                                              .withValues(
+                                                                alpha: 0.14,
+                                                              ),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 8,
+                                                    ),
+                                                    alignment: _flutterAlign(
+                                                      _alignment,
+                                                    ),
+                                                    child: footerPreview.isEmpty
+                                                        ? null
+                                                        : Text(
+                                                            footerPreview,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              color: Color(
+                                                                _textColorValue,
+                                                              ),
+                                                              fontSize:
+                                                                  (_fontSize *
+                                                                          0.72)
+                                                                      .clamp(
+                                                                        7.0,
+                                                                        16.0,
+                                                                      ),
+                                                              fontWeight:
+                                                                  _isBold
+                                                                  ? FontWeight
+                                                                        .bold
+                                                                  : FontWeight
+                                                                        .normal,
+                                                            ),
+                                                          ),
+                                                  ),
+                                                ),
+
+                                              // Draggable Before | After vertical divider
+                                              if (_showBeforeAfterSplit &&
+                                                  hasCleaned &&
+                                                  !_isDrawBoxMode)
+                                                Positioned(
+                                                  left: (_splitFraction * w - 14)
+                                                      .clamp(0.0, w - 28),
+                                                  top: 0,
+                                                  bottom: 0,
+                                                  width: 28,
+                                                  child: GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onHorizontalDragUpdate: (d) {
+                                                      setState(() {
+                                                        _splitFraction =
+                                                            (_splitFraction +
+                                                                    d.delta.dx /
+                                                                        w)
+                                                                .clamp(
+                                                                  0.05,
+                                                                  0.95,
+                                                                );
+                                                      });
+                                                    },
+                                                    child: Center(
+                                                      child: Container(
+                                                        width: 3,
+                                                        color: AppColors
+                                                            .scannerEmerald,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+
+                                              if (_showBeforeAfterSplit &&
+                                                  hasCleaned)
+                                                Positioned(
+                                                  left: 8,
+                                                  top: math.max(8, topH + 4),
+                                                  child: _SplitBadge(
+                                                    label: 'BEFORE',
+                                                    color: Colors.black54,
+                                                  ),
+                                                ),
+                                              if (_showBeforeAfterSplit &&
+                                                  hasCleaned)
+                                                Positioned(
+                                                  right: 8,
+                                                  top: math.max(8, topH + 4),
+                                                  child: _SplitBadge(
+                                                    label: 'AFTER',
+                                                    color: AppColors
+                                                        .scannerEmerald,
+                                                  ),
+                                                ),
+
+                                              // Draggable Top Header Guide Bar
+                                              if (!_isDrawBoxMode)
+                                                Positioned(
+                                                  left: 0,
+                                                  right: 0,
+                                                  top: (topH - 12).clamp(
+                                                    0.0,
+                                                    h - 24,
+                                                  ),
+                                                  height: 24,
+                                                  child: GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onVerticalDragUpdate: (d) {
+                                                      setState(() {
+                                                        _topFraction =
+                                                            (_topFraction +
+                                                                    d.delta.dy /
+                                                                        h)
+                                                                .clamp(
+                                                                  0.0,
+                                                                  0.25,
+                                                                );
+                                                      });
+                                                      _scheduleCleanedPreviewRefresh();
+                                                    },
+                                                    child: _GuideBar(
+                                                      color: AppColors.pdfRed,
+                                                      label:
+                                                          'Header ${(_topFraction * 100).round()}%',
+                                                    ),
+                                                  ),
+                                                ),
+
+                                              // Draggable Bottom Footer Guide Bar
+                                              if (!_isDrawBoxMode)
+                                                Positioned(
+                                                  left: 0,
+                                                  right: 0,
+                                                  bottom: (bottomH - 12).clamp(
+                                                    0.0,
+                                                    h - 24,
+                                                  ),
+                                                  height: 24,
+                                                  child: GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onVerticalDragUpdate: (d) {
+                                                      setState(() {
+                                                        _bottomFraction =
+                                                            (_bottomFraction -
+                                                                    d.delta.dy /
+                                                                        h)
+                                                                .clamp(
+                                                                  0.0,
+                                                                  0.25,
+                                                                );
+                                                      });
+                                                      _scheduleCleanedPreviewRefresh();
+                                                    },
+                                                    child: _GuideBar(
+                                                      color: AppColors
+                                                          .indigoPrimary,
+                                                      label:
+                                                          'Footer ${(_bottomFraction * 100).round()}%',
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
                                         ),
                                       );
                                     },
                                   ),
                                 ),
                               ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                FilterChip(
+                                  avatar: Icon(
+                                    _isDrawBoxMode
+                                        ? Icons.crop_free_rounded
+                                        : Icons.highlight_alt_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    _isDrawBoxMode
+                                        ? 'Drawing Blank Box (Drag Page)'
+                                        : 'Draw Blank Box',
+                                  ),
+                                  selected: _isDrawBoxMode,
+                                  onSelected: (v) =>
+                                      setState(() => _isDrawBoxMode = v),
+                                ),
+                                FilterChip(
+                                  avatar: const Icon(
+                                    Icons.compare_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Before / After Split'),
+                                  selected: _showBeforeAfterSplit,
+                                  onSelected: (v) =>
+                                      setState(() => _showBeforeAfterSplit = v),
+                                ),
+                                if (_manualBlankBoxes.isNotEmpty)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.undo_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      'Undo Box (${_manualBlankBoxes.length})',
+                                    ),
+                                    onPressed: () {
+                                      setState(() => _manualBlankBoxes.removeLast());
+                                      _scheduleCleanedPreviewRefresh();
+                                    },
+                                  ),
+                                if (_manualBlankBoxes.isNotEmpty)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.clear_all_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Clear Boxes'),
+                                    onPressed: () {
+                                      setState(() => _manualBlankBoxes.clear());
+                                      _scheduleCleanedPreviewRefresh();
+                                    },
+                                  ),
+                              ],
                             ),
                             const SizedBox(height: 12),
                             Text(
@@ -419,8 +742,10 @@ class _HeaderFooterEditorScreenState
                               min: 0.0,
                               max: 0.25,
                               divisions: 25,
-                              onChanged: (v) =>
-                                  setState(() => _topFraction = v),
+                              onChanged: (v) {
+                                setState(() => _topFraction = v);
+                                _scheduleCleanedPreviewRefresh();
+                              },
                             ),
                             Text(
                               'Bottom Footer Zone (${(_bottomFraction * 100).round()}% of page height)',
@@ -431,8 +756,87 @@ class _HeaderFooterEditorScreenState
                               min: 0.0,
                               max: 0.25,
                               divisions: 25,
+                              onChanged: (v) {
+                                setState(() => _bottomFraction = v);
+                                _scheduleCleanedPreviewRefresh();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 2b. Built-in Watermark Blanker & Manual Box Eraser Card
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.auto_fix_high_rounded,
+                                  color: AppColors.indigoPrimary,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Watermark Blank / Remover & Eraser',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: const Text('Remove / Blank Watermark'),
+                              subtitle: const Text(
+                                'Turns faint grey or colored diagonal/center watermarks pure #FFFFFF while keeping dark question/answer text sharp',
+                              ),
+                              value: _removeWatermark,
+                              onChanged: (v) {
+                                setState(() => _removeWatermark = v);
+                                _scheduleCleanedPreviewRefresh();
+                              },
+                            ),
+                            if (_removeWatermark) ...[
+                              Text(
+                                'Watermark Removal Strength (${(_watermarkStrength * 100).round()}%)',
+                                style: theme.textTheme.labelMedium,
+                              ),
+                              Slider(
+                                value: _watermarkStrength,
+                                min: 0.1,
+                                max: 1.0,
+                                divisions: 18,
+                                onChanged: (v) {
+                                  setState(() => _watermarkStrength = v);
+                                  _scheduleCleanedPreviewRefresh();
+                                },
+                              ),
+                            ],
+                            const Divider(height: 12),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: const Text(
+                                'Apply Custom Blank Boxes to All Pages',
+                              ),
+                              subtitle: Text(
+                                _applyBoxToAllPages
+                                    ? 'Drawn whiteout boxes repeat across every targeted page'
+                                    : 'Drawn whiteout boxes apply only on Page $_currentPreviewPage',
+                              ),
+                              value: _applyBoxToAllPages,
                               onChanged: (v) =>
-                                  setState(() => _bottomFraction = v),
+                                  setState(() => _applyBoxToAllPages = v),
                             ),
                           ],
                         ),
@@ -464,8 +868,10 @@ class _HeaderFooterEditorScreenState
                                   )
                                   .toList(growable: false),
                               selected: <HeaderFooterActionMode>{_mode},
-                              onSelectionChanged: (sel) =>
-                                  setState(() => _mode = sel.first),
+                              onSelectionChanged: (sel) {
+                                setState(() => _mode = sel.first);
+                                _scheduleCleanedPreviewRefresh();
+                              },
                             ),
                             if (showFillControls) ...[
                               const SizedBox(height: 10),
@@ -680,9 +1086,18 @@ class _HeaderFooterEditorScreenState
                                   icon: const Icon(
                                     Icons.picture_as_pdf_rounded,
                                   ),
-                                  label: const Text('Export PDF'),
+                                  label: const Text('Save Clean PDF'),
                                 ),
                                 FilledButton.tonalIcon(
+                                  onPressed: _isBusy
+                                      ? null
+                                      : _directExportToHindiWord,
+                                  icon: const Icon(Icons.description_rounded),
+                                  label: const Text(
+                                    'Direct Export to Hindi Word (.docx)',
+                                  ),
+                                ),
+                                OutlinedButton.icon(
                                   onPressed: _isBusy
                                       ? null
                                       : () => _export(
@@ -732,25 +1147,56 @@ class _HeaderFooterEditorScreenState
                                 subtitle: Text(
                                   AppFormatters.formatBytes(rec.sizeBytes),
                                 ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip: 'Open',
-                                      icon: const Icon(Icons.open_in_new_rounded),
-                                      onPressed: () => ref
-                                          .read(fileSaveServiceProvider)
-                                          .openFile(rec),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Share',
-                                      icon: const Icon(Icons.share_rounded),
-                                      onPressed: () => ref
-                                          .read(fileSaveServiceProvider)
-                                          .shareFile(rec),
-                                    ),
-                                  ],
-                                ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (rec.fileType.toLowerCase() == 'pdf')
+                                        IconButton(
+                                          tooltip: 'Convert to Hindi Word (.docx)',
+                                          icon: const Icon(
+                                            Icons.description_rounded,
+                                            color: AppColors.imageBlue,
+                                          ),
+                                          onPressed: () {
+                                            Navigator.of(context).push(
+                                              MaterialPageRoute<void>(
+                                                builder: (_) => PdfToWordScreen(
+                                                  initialPdfPath: rec.filePath,
+                                                  initialTitle:
+                                                      '${rec.title}_Word',
+                                                  initialTopIgnoreFraction:
+                                                      _mode ==
+                                                              HeaderFooterActionMode
+                                                                  .addOnly
+                                                          ? 0.0
+                                                          : _topFraction,
+                                                  initialBottomIgnoreFraction:
+                                                      _mode ==
+                                                              HeaderFooterActionMode
+                                                                  .addOnly
+                                                          ? 0.0
+                                                          : _bottomFraction,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      IconButton(
+                                        tooltip: 'Open',
+                                        icon: const Icon(Icons.open_in_new_rounded),
+                                        onPressed: () => ref
+                                            .read(fileSaveServiceProvider)
+                                            .openFile(rec),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Share',
+                                        icon: const Icon(Icons.share_rounded),
+                                        onPressed: () => ref
+                                            .read(fileSaveServiceProvider)
+                                            .shareFile(rec),
+                                      ),
+                                    ],
+                                  ),
                               ),
                           ],
                         ),
@@ -804,6 +1250,8 @@ class _HeaderFooterEditorScreenState
         _loadedImages = const <EditableMarginPage>[];
         _totalPages = count;
         _currentPreviewPage = 1;
+        _cleanedPreviewBytes = null;
+        _manualBlankBoxes.clear();
         _savedOutputs = const <HistoryRecord>[];
       });
       await _switchPreviewPage(1);
@@ -856,11 +1304,14 @@ class _HeaderFooterEditorScreenState
         _totalPages = pages.length;
         _currentPreviewPage = 1;
         _activePreviewPage = pages.first;
+        _cleanedPreviewBytes = null;
+        _manualBlankBoxes.clear();
         _savedOutputs = const <HistoryRecord>[];
       });
       if (_autoMatchBackground) {
         await _refreshSampledColor(pages.first.imageBytes);
       }
+      await _refreshCleanedPreviewNow();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -897,6 +1348,7 @@ class _HeaderFooterEditorScreenState
         if (_autoMatchBackground) {
           await _refreshSampledColor(editable.imageBytes);
         }
+        await _refreshCleanedPreviewNow();
       } finally {
         if (mounted) setState(() => _isBusy = false);
       }
@@ -909,6 +1361,171 @@ class _HeaderFooterEditorScreenState
       if (_autoMatchBackground) {
         await _refreshSampledColor(editable.imageBytes);
       }
+      await _refreshCleanedPreviewNow();
+    }
+  }
+
+  void _scheduleCleanedPreviewRefresh() {
+    _previewDebounce?.cancel();
+    _previewDebounce = Timer(const Duration(milliseconds: 140), () {
+      _refreshCleanedPreviewNow();
+    });
+  }
+
+  Future<void> _refreshCleanedPreviewNow() async {
+    final active = _activePreviewPage;
+    if (active == null || !mounted) return;
+    final hasAnyCleaning =
+        _removeWatermark ||
+        _manualBlankBoxes.any(
+          (b) => b.pageNumber == null || b.pageNumber == _currentPreviewPage,
+        ) ||
+        (_mode != HeaderFooterActionMode.addOnly &&
+            (_topFraction > 0.001 || _bottomFraction > 0.001));
+
+    if (!hasAnyCleaning) {
+      if (mounted) setState(() => _cleanedPreviewBytes = null);
+      return;
+    }
+
+    try {
+      final bytes = await ref
+          .read(headerFooterEditorServiceProvider)
+          .renderCleanedPreviewPage(
+            imageBytes: active.imageBytes,
+            config: _buildCurrentConfig(),
+            pageNumber: _currentPreviewPage,
+          );
+      if (!mounted) return;
+      if (_activePreviewPage?.pageNumber == active.pageNumber) {
+        setState(() => _cleanedPreviewBytes = bytes);
+      }
+    } catch (_) {
+      // Keep existing preview gracefully on intermediate drag updates.
+    }
+  }
+
+  HeaderFooterEditorConfig _buildCurrentConfig() {
+    return HeaderFooterEditorConfig(
+      mode: _mode,
+      topHeaderFraction: _topFraction,
+      bottomFooterFraction: _bottomFraction,
+      autoMatchBackground: _autoMatchBackground,
+      fillColorValue: _autoMatchBackground ? _sampledBgColor : 0xFFFFFFFF,
+      headerText: _headerCtrl.text,
+      footerText: _footerCtrl.text,
+      alignment: _alignment,
+      fontSize: _fontSize,
+      isBold: _isBold,
+      textColorValue: _textColorValue,
+      scopeMode: _scopeMode,
+      currentPage: _currentPreviewPage,
+      customRangeExpression: _rangeCtrl.text,
+      removeWatermark: _removeWatermark,
+      watermarkStrength: _watermarkStrength,
+      manualBlankBoxes: List<ManualBlankBox>.unmodifiable(_manualBlankBoxes),
+    );
+  }
+
+  Future<void> _directExportToHindiWord() async {
+    if (_activePreviewPage == null) return;
+    final baseTitle = _titleCtrl.text.trim().isEmpty
+        ? 'Cleaned_Hindi_Word'
+        : '${_titleCtrl.text.trim()}_Word';
+    final effectiveTop = _mode == HeaderFooterActionMode.addOnly
+        ? 0.0
+        : _topFraction;
+    final effectiveBottom = _mode == HeaderFooterActionMode.addOnly
+        ? 0.0
+        : _bottomFraction;
+
+    // Fast digital path: when editing a PDF without pixel watermark cleaning,
+    // pass the original PDF + ignored header/footer fractions + manual blank
+    // boxes so digital Hindi PDFs convert with zero OCR degradation, while
+    // scanned/KrutiDev PDFs still auto-trigger Devanagari OCR inside PdfToWord.
+    if (_isPdfInput &&
+        !_removeWatermark &&
+        _scopeMode == PageScopeMode.allPages &&
+        _pdfPath != null) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PdfToWordScreen(
+            initialPdfPath: _pdfPath,
+            initialTitle: baseTitle,
+            initialTopIgnoreFraction: effectiveTop,
+            initialBottomIgnoreFraction: effectiveBottom,
+            initialBlankBoxes: List<ManualBlankBox>.unmodifiable(
+              _manualBlankBoxes,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Watermark-cleaned / custom-range / image batch path: produce cleaned pages
+    // first, save clean PDF if desired or stream directly to Devanagari OCR -> .docx.
+    setState(() {
+      _isBusy = true;
+      _busyMessage = 'Cleaning pages for Hindi Word export...';
+      _progressCurrent = 0;
+      _progressTotal = _totalPages;
+    });
+
+    try {
+      final config = _buildCurrentConfig();
+      final service = ref.read(headerFooterEditorServiceProvider);
+      final result = _isPdfInput
+          ? await service.processPdf(
+              pdfPath: _pdfPath!,
+              config: config,
+              format: HeaderFooterOutputFormat.pdf,
+              onProgress: (c, t, msg) {
+                if (!mounted) return;
+                setState(() {
+                  _progressCurrent = c;
+                  _progressTotal = t;
+                  _busyMessage = msg;
+                });
+              },
+            )
+          : await service.processEditablePages(
+              pages: _loadedImages,
+              config: config,
+              format: HeaderFooterOutputFormat.pdf,
+              onProgress: (c, t, msg) {
+                if (!mounted) return;
+                setState(() {
+                  _progressCurrent = c;
+                  _progressTotal = t;
+                  _busyMessage = msg;
+                });
+              },
+            );
+
+      if (!mounted) return;
+      setState(() {
+        _isBusy = false;
+        _progressCurrent = null;
+        _progressTotal = null;
+      });
+
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PdfToWordScreen(
+            initialCleanedPages: result.cleanedPages,
+            initialTitle: baseTitle,
+            initialTopIgnoreFraction: effectiveTop,
+            initialBottomIgnoreFraction: effectiveBottom,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not prepare Word export: $e')),
+      );
     }
   }
 
@@ -930,22 +1547,7 @@ class _HeaderFooterEditorScreenState
     });
 
     try {
-      final config = HeaderFooterEditorConfig(
-        mode: _mode,
-        topHeaderFraction: _topFraction,
-        bottomFooterFraction: _bottomFraction,
-        autoMatchBackground: _autoMatchBackground,
-        fillColorValue: _autoMatchBackground ? _sampledBgColor : 0xFFFFFFFF,
-        headerText: _headerCtrl.text,
-        footerText: _footerCtrl.text,
-        alignment: _alignment,
-        fontSize: _fontSize,
-        isBold: _isBold,
-        textColorValue: _textColorValue,
-        scopeMode: _scopeMode,
-        currentPage: _currentPreviewPage,
-        customRangeExpression: _rangeCtrl.text,
-      );
+      final config = _buildCurrentConfig();
 
       final service = ref.read(headerFooterEditorServiceProvider);
       final result = _isPdfInput
@@ -1071,6 +1673,50 @@ class _GuideBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RightHalfClipper extends CustomClipper<Rect> {
+  const _RightHalfClipper(this.splitFraction);
+
+  final double splitFraction;
+
+  @override
+  Rect getClip(Size size) {
+    final startX = (size.width * splitFraction).clamp(0.0, size.width);
+    return Rect.fromLTRB(startX, 0, size.width, size.height);
+  }
+
+  @override
+  bool shouldReclip(_RightHalfClipper oldClipper) {
+    return oldClipper.splitFraction != splitFraction;
+  }
+}
+
+class _SplitBadge extends StatelessWidget {
+  const _SplitBadge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.5,
+        ),
+      ),
     );
   }
 }

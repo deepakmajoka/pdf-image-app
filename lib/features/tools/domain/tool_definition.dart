@@ -625,12 +625,12 @@ abstract final class ToolCatalog {
       ],
     ),
 
-    // Header & Footer Editor (PDF & Image)
+    // Header & Footer Editor & Watermark Remover (PDF & Image)
     ToolDefinition(
       id: 'header_footer_editor',
       title: 'Header & Footer Editor (PDF & Image)',
-      shortTitle: 'Margin Edit',
-      subtitle: 'Remove, replace, or add PDF/image headers & footers visually',
+      shortTitle: 'Margin & Clean',
+      subtitle: 'Blank headers/footers, remove watermarks & draw box erasers',
       category: ToolCategory.pdfToolkit,
       route: AppRoutes.headerFooterEditor,
       icon: Icons.vertical_align_center_rounded,
@@ -638,9 +638,26 @@ abstract final class ToolCatalog {
       phase: 19,
       isReady: true,
       plannedCapabilities: [
-        'Draggable Top & Bottom margin zone guides (0–25%) on live preview',
-        'Mode A Blank/Erase (White or Auto-Match BG), Mode B Replace, Mode C Add',
-        'Dynamic {page}/{total} numbering, All/Current/Custom range & PDF/JPG/PNG export',
+        'Draggable Top & Bottom margin zone guides (0–25%) with Before/After split',
+        'Smart Watermark Blanker + Custom Box Eraser rectangles (#FFFFFF)',
+        'Save Clean PDF/JPG/PNG or Direct Export to Hindi Word (.docx)',
+      ],
+    ),
+    ToolDefinition(
+      id: 'pdf_to_word',
+      title: 'PDF to Hindi Word (.docx)',
+      shortTitle: 'PDF → Word',
+      subtitle: 'Exact Y-order & 2-col Hindi/English layout lock into .docx',
+      category: ToolCategory.converters,
+      route: AppRoutes.pdfToWord,
+      icon: Icons.description_rounded,
+      accentColor: AppColors.imageBlue,
+      phase: 20,
+      isReady: true,
+      plannedCapabilities: [
+        'Digital Unicode + ML Kit Devanagari OCR (scans & legacy KrutiDev fonts)',
+        'Single Column & 2-Column Exam Paper modes with <w:br w:type="page"/> locks',
+        'Bold question/answer stems & tab-aligned (A)(B)(C)(D) options in .docx',
       ],
     ),
 

@@ -11,6 +11,7 @@ import '../../features/exif_cleaner/presentation/exif_cleaner_screen.dart';
 import '../../features/expense_scanner/presentation/expense_tracker_screen.dart';
 import '../../features/header_footer_editor/presentation/header_footer_editor_screen.dart';
 import '../../features/home/presentation/main_shell_screen.dart';
+import '../../features/pdf_to_word/presentation/pdf_to_word_screen.dart';
 import '../../features/id_card/presentation/id_card_maker_screen.dart';
 import '../../features/ocr/presentation/offline_ocr_screen.dart';
 import '../../features/online_tools/presentation/ocr_translator_screen.dart';
@@ -265,6 +266,11 @@ abstract final class AppRouter {
         return MaterialPageRoute<void>(
           settings: settings,
           builder: (_) => const HeaderFooterEditorScreen(),
+        );
+      case AppRoutes.pdfToWord:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const PdfToWordScreen(),
         );
       default:
         final tool = ToolCatalog.byRoute(routeName);

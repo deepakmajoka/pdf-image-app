@@ -251,6 +251,113 @@ void main() {
         expect(hdrPx.b.toInt(), lessThan(45));
       },
     );
+
+    test(
+      'Smart Watermark Blanker turns faint grey & colored stamps white while keeping black ink crisp',
+      () async {
+        final raw = img.Image(width: 200, height: 200);
+        img.fill(raw, color: img.ColorRgb8(255, 255, 255));
+        // Dark black question text pixel region
+        img.fillRect(
+          raw,
+          x1: 20,
+          y1: 20,
+          x2: 60,
+          y2: 40,
+          color: img.ColorRgb8(15, 18, 22),
+        );
+        // Light grey watermark strip
+        img.fillRect(
+          raw,
+          x1: 80,
+          y1: 80,
+          x2: 140,
+          y2: 100,
+          color: img.ColorRgb8(195, 195, 195),
+        );
+        // Pink/coral translucent watermark stamp
+        img.fillRect(
+          raw,
+          x1: 80,
+          y1: 120,
+          x2: 140,
+          y2: 140,
+          color: img.ColorRgb8(235, 160, 160),
+        );
+
+        final cleanedBytes = await service.renderCleanedPreviewPage(
+          imageBytes: Uint8List.fromList(img.encodePng(raw)),
+          pageNumber: 1,
+          config: const HeaderFooterEditorConfig(
+            mode: HeaderFooterActionMode.addOnly,
+            topHeaderFraction: 0.0,
+            bottomFooterFraction: 0.0,
+            removeWatermark: true,
+            watermarkStrength: 0.60,
+          ),
+        );
+
+        final decoded = img.decodeImage(cleanedBytes)!;
+        final textPx = decoded.getPixel(40, 30);
+        expect(textPx.r.toInt(), lessThan(50));
+        expect(textPx.g.toInt(), lessThan(50));
+
+        final greyWmPx = decoded.getPixel(110, 90);
+        expect(greyWmPx.r.toInt(), greaterThan(245));
+        expect(greyWmPx.g.toInt(), greaterThan(245));
+        expect(greyWmPx.b.toInt(), greaterThan(245));
+
+        final colorWmPx = decoded.getPixel(110, 130);
+        expect(colorWmPx.r.toInt(), greaterThan(245));
+        expect(colorWmPx.g.toInt(), greaterThan(245));
+        expect(colorWmPx.b.toInt(), greaterThan(245));
+      },
+    );
+
+    test(
+      'Custom ManualBlankBox whites out stubborn logo area without touching body text',
+      () async {
+        final page = _createSyntheticPagePng(width: 200, height: 300);
+        // Put a dark blue body block at center (50..150, 130..160) and paint a logo corner at (155..190, 200..240)
+        final raw = img.decodeImage(page)!;
+        img.fillRect(
+          raw,
+          x1: 155,
+          y1: 200,
+          x2: 190,
+          y2: 240,
+          color: img.ColorRgb8(200, 30, 30),
+        );
+
+        final cleanedBytes = await service.renderCleanedPreviewPage(
+          imageBytes: Uint8List.fromList(img.encodePng(raw)),
+          pageNumber: 1,
+          config: const HeaderFooterEditorConfig(
+            mode: HeaderFooterActionMode.addOnly,
+            topHeaderFraction: 0.0,
+            bottomFooterFraction: 0.0,
+            manualBlankBoxes: [
+              ManualBlankBox(
+                leftFrac: 0.75,
+                topFrac: 0.65,
+                rightFrac: 0.98,
+                bottomFrac: 0.85,
+              ),
+            ],
+          ),
+        );
+
+        final decoded = img.decodeImage(cleanedBytes)!;
+        final logoPx = decoded.getPixel(172, 220);
+        expect(logoPx.r.toInt(), greaterThan(245));
+        expect(logoPx.g.toInt(), greaterThan(245));
+        expect(logoPx.b.toInt(), greaterThan(245));
+
+        final bodyPx = decoded.getPixel(100, 145);
+        expect(bodyPx.b.toInt(), greaterThan(180));
+        expect(bodyPx.r.toInt(), lessThan(80));
+      },
+    );
   });
 
   group('Header & Footer Editor catalog, route & widget tests', () {
