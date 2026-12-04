@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +24,8 @@ class PdfToWordScreen extends ConsumerStatefulWidget {
     super.key,
     this.initialPdfPath,
     this.initialCleanedPages,
+    this.initialCleanedImagePaths,
+    this.initialOwnedTempDir,
     this.initialTitle,
     this.initialTopIgnoreFraction = 0.07,
     this.initialBottomIgnoreFraction = 0.07,
@@ -32,6 +36,8 @@ class PdfToWordScreen extends ConsumerStatefulWidget {
 
   final String? initialPdfPath;
   final List<EditableMarginPage>? initialCleanedPages;
+  final List<({int pageNumber, String imagePath})>? initialCleanedImagePaths;
+  final String? initialOwnedTempDir;
   final String? initialTitle;
   final double initialTopIgnoreFraction;
   final double initialBottomIgnoreFraction;
@@ -48,6 +54,8 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
 
   String? _pdfPath;
   List<EditableMarginPage>? _preCleanedPages;
+  List<({int pageNumber, String imagePath})>? _preCleanedImagePaths;
+  String? _ownedTempDir;
   int _pageCount = 0;
 
   WordColumnMode _columnMode = WordColumnMode.singleColumn;
@@ -76,8 +84,15 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
     _cleanWatermarkBeforeOcr = widget.initialCleanWatermark;
     _watermarkStrength = widget.initialWatermarkStrength.clamp(0.0, 1.0);
     _manualBlankBoxes = widget.initialBlankBoxes;
+    _ownedTempDir = widget.initialOwnedTempDir;
 
-    if (widget.initialCleanedPages != null &&
+    if (widget.initialCleanedImagePaths != null &&
+        widget.initialCleanedImagePaths!.isNotEmpty) {
+      _preCleanedImagePaths = widget.initialCleanedImagePaths;
+      _pageCount = widget.initialCleanedImagePaths!.length;
+      _engine = WordExtractionEngine.devanagariOcr;
+      _titleCtrl.text = widget.initialTitle ?? 'Cleaned_Hindi_Word';
+    } else if (widget.initialCleanedPages != null &&
         widget.initialCleanedPages!.isNotEmpty) {
       _preCleanedPages = widget.initialCleanedPages;
       _pageCount = widget.initialCleanedPages!.length;
@@ -97,6 +112,15 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
   @override
   void dispose() {
     _titleCtrl.dispose();
+    final owned = _ownedTempDir;
+    if (owned != null) {
+      final dir = Directory(owned);
+      if (dir.existsSync()) {
+        try {
+          dir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
     super.dispose();
   }
 
@@ -118,7 +142,11 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final usingCleanedImages =
-        _preCleanedPages != null && _preCleanedPages!.isNotEmpty;
+        (_preCleanedImagePaths != null && _preCleanedImagePaths!.isNotEmpty) ||
+        (_preCleanedPages != null && _preCleanedPages!.isNotEmpty);
+    final cleanedCount = _preCleanedImagePaths?.length ??
+        _preCleanedPages?.length ??
+        0;
     final hasSource = usingCleanedImages || _pdfPath != null;
 
     return Scaffold(
@@ -189,7 +217,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Using ${_preCleanedPages!.length} cleaned page(s) from Watermark & Margin Editor',
+                                      'Using $cleanedCount cleaned page(s) from Watermark & Margin Editor',
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
                                             fontWeight: FontWeight.w600,
@@ -525,6 +553,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
       _titleCtrl.text = '${p.basenameWithoutExtension(path)}_HindiWord';
       setState(() {
         _preCleanedPages = null;
+        _preCleanedImagePaths = null;
         _manualBlankBoxes = const <ManualBlankBox>[];
         _pdfPath = path;
         _lastResult = null;
@@ -547,6 +576,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
       _progressTotal = null;
     });
 
+    String? stagingDirToClean;
     try {
       final config = PdfToWordConfig(
         columnMode: _columnMode,
@@ -562,7 +592,21 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
 
       final service = ref.read(pdfToWordServiceProvider);
       final PdfToWordResult result;
-      if (_preCleanedPages != null && _preCleanedPages!.isNotEmpty) {
+      if (_preCleanedImagePaths != null &&
+          _preCleanedImagePaths!.isNotEmpty) {
+        result = await service.convertCleanedPagePathsToDisk(
+          cleanedPageFiles: _preCleanedImagePaths!,
+          config: config,
+          onProgress: (c, t, msg) {
+            if (!mounted) return;
+            setState(() {
+              _progressCurrent = c;
+              _progressTotal = t;
+              _busyMessage = msg;
+            });
+          },
+        );
+      } else if (_preCleanedPages != null && _preCleanedPages!.isNotEmpty) {
         result = await service.convertCleanedPages(
           cleanedPages: _preCleanedPages!,
           config: config,
@@ -576,7 +620,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
           },
         );
       } else {
-        result = await service.convertPdfFile(
+        result = await service.convertPdfToDisk(
           pdfPath: _pdfPath!,
           config: config,
           onProgress: (c, t, msg) {
@@ -589,19 +633,30 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
           },
         );
       }
+      stagingDirToClean = result.stagingDirPath;
 
       final title = _titleCtrl.text.trim().isEmpty
           ? 'DocForge_Hindi_Word'
           : _titleCtrl.text.trim();
-      final saved = await ref
-          .read(fileSaveServiceProvider)
-          .saveBytes(
-            bytes: result.docxBytes,
-            title: title,
-            extension: 'docx',
-            toolName: 'PDF to Word (.docx)',
-            subFolder: 'WordDocs',
-          );
+      final saver = ref.read(fileSaveServiceProvider);
+      final HistoryRecord saved;
+      if (result.outputDocxFile != null) {
+        saved = await saver.saveStreamedFile(
+          sourceFile: result.outputDocxFile!,
+          title: title,
+          extension: 'docx',
+          toolName: 'PDF to Word (.docx)',
+          subFolder: 'WordDocs',
+        );
+      } else {
+        saved = await saver.saveBytes(
+          bytes: await result.readDocxBytes(),
+          title: title,
+          extension: 'docx',
+          toolName: 'PDF to Word (.docx)',
+          subFolder: 'WordDocs',
+        );
+      }
       ref.invalidate(historyListProvider);
 
       if (!mounted) return;
@@ -620,6 +675,14 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
         SnackBar(content: Text(PdfErrorHelper.friendlyMessage(e))),
       );
     } finally {
+      if (stagingDirToClean != null) {
+        final d = Directory(stagingDirToClean);
+        if (await d.exists()) {
+          try {
+            await d.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
       if (mounted) {
         setState(() {
           _isBusy = false;

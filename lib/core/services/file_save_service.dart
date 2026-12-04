@@ -133,13 +133,100 @@ class FileSaveService {
     if (allowGlobalGalleryAutoSave &&
         (_isAutoGalleryEnabled?.call() ?? false) &&
         _isImageExt(normalizedExt)) {
-      await saveImageToGallery(
-        bytes: await copied.readAsBytes(),
-        name: p.basenameWithoutExtension(copied.path),
-      );
+      await Gal.putImage(copied.path, album: 'DocForge Offline');
     }
 
     return inserted;
+  }
+
+  /// Zero-RAM file move/stream from a temp [sourceFile] into final app output
+  /// storage using `File.rename()` (or chunked `Stream.pipe()` across volumes),
+  /// deletes the temp source file immediately afterward, and logs to SQLite.
+  Future<HistoryRecord> saveStreamedFile({
+    required File sourceFile,
+    required String title,
+    required String extension,
+    required String toolName,
+    String? subFolder,
+    bool deleteTempSource = true,
+    bool allowGlobalGalleryAutoSave = true,
+  }) async {
+    if (!await sourceFile.exists()) {
+      throw ArgumentError(
+        'Streamed output file missing at ${sourceFile.path}.',
+      );
+    }
+
+    final normalizedExt = _normalizeExtension(extension);
+    final dir = await getOutputDirectory(subFolder: subFolder);
+    final targetFile = await _resolveUniqueFile(dir, title, normalizedExt);
+
+    File finalFile;
+    try {
+      finalFile = await sourceFile.rename(targetFile.path);
+    } on FileSystemException {
+      // Cross-device / cross-partition fallback: chunked OS stream pipe.
+      final sink = targetFile.openWrite();
+      try {
+        await sourceFile.openRead().pipe(sink);
+      } finally {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      finalFile = targetFile;
+      if (deleteTempSource && await sourceFile.exists()) {
+        try {
+          await sourceFile.delete();
+        } catch (_) {}
+      }
+    }
+
+    final sizeBytes = await finalFile.length();
+    final record = HistoryRecord(
+      title: title.trim().isEmpty
+          ? p.basenameWithoutExtension(finalFile.path)
+          : title.trim(),
+      filePath: finalFile.path,
+      fileType: normalizedExt,
+      sizeBytes: sizeBytes,
+      toolName: toolName,
+      createdAt: DateTime.now(),
+    );
+    final inserted = await _historyDb.insertRecord(record);
+
+    if (allowGlobalGalleryAutoSave &&
+        (_isAutoGalleryEnabled?.call() ?? false) &&
+        _isImageExt(normalizedExt)) {
+      try {
+        await Gal.putImage(finalFile.path, album: 'DocForge Offline');
+      } catch (_) {
+        // Gallery export failure never blocks core local file save.
+      }
+    }
+
+    return inserted;
+  }
+
+  /// Alias for [saveStreamedFile] for moving a completed temporary file directly
+  /// into managed storage and removing the temp artifact.
+  Future<HistoryRecord> moveTempFileToOutput({
+    required File tempFile,
+    required String title,
+    required String extension,
+    required String toolName,
+    String? subFolder,
+    bool allowGlobalGalleryAutoSave = true,
+  }) {
+    return saveStreamedFile(
+      sourceFile: tempFile,
+      title: title,
+      extension: extension,
+      toolName: toolName,
+      subFolder: subFolder,
+      deleteTempSource: true,
+      allowGlobalGalleryAutoSave: allowGlobalGalleryAutoSave,
+    );
   }
 
   /// Registers a file that is already stored in app storage into [HistoryDb].

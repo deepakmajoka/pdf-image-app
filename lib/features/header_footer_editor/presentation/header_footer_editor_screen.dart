@@ -47,7 +47,8 @@ class _HeaderFooterEditorScreenState
   int _totalPages = 0;
   int _currentPreviewPage = 1;
   EditableMarginPage? _activePreviewPage;
-  List<EditableMarginPage> _loadedImages = const <EditableMarginPage>[];
+  List<({int pageNumber, String path, double widthPt, double heightPt})>
+  _imageInputs = const [];
 
   // Editor settings
   HeaderFooterActionMode _mode = HeaderFooterActionMode.replace;
@@ -1247,7 +1248,7 @@ class _HeaderFooterEditorScreenState
       setState(() {
         _isPdfInput = true;
         _pdfPath = path;
-        _loadedImages = const <EditableMarginPage>[];
+        _imageInputs = const [];
         _totalPages = count;
         _currentPreviewPage = 1;
         _cleanedPreviewBytes = null;
@@ -1276,40 +1277,51 @@ class _HeaderFooterEditorScreenState
     });
 
     try {
-      final pages = <EditableMarginPage>[];
+      final imageRefs =
+          <({int pageNumber, String path, double widthPt, double heightPt})>[];
+      EditableMarginPage? firstPreview;
+
       for (var i = 0; i < picked.length; i++) {
-        final bytes = await File(picked[i].path).readAsBytes();
+        final filePath = picked[i].path;
+        final bytes = await File(filePath).readAsBytes();
         final decoded = await decodeImageFromList(bytes);
         final w = decoded.width.toDouble();
         final h = decoded.height.toDouble();
         decoded.dispose();
         final scaleToA4W = PdfPageFormat.a4.width / math.max(1.0, w);
-        pages.add(
-          EditableMarginPage(
-            pageNumber: i + 1,
+        final heightPt = h * scaleToA4W;
+        imageRefs.add((
+          pageNumber: i + 1,
+          path: filePath,
+          widthPt: PdfPageFormat.a4.width,
+          heightPt: heightPt,
+        ));
+        if (i == 0) {
+          firstPreview = EditableMarginPage(
+            pageNumber: 1,
             imageBytes: bytes,
             widthPt: PdfPageFormat.a4.width,
-            heightPt: h * scaleToA4W,
-          ),
-        );
+            heightPt: heightPt,
+          );
+        }
       }
 
-      if (!mounted) return;
+      if (!mounted || firstPreview == null) return;
       _titleCtrl.text =
           '${p.basenameWithoutExtension(picked.first.path)}_edited';
       setState(() {
         _isPdfInput = false;
         _pdfPath = null;
-        _loadedImages = pages;
-        _totalPages = pages.length;
+        _imageInputs = imageRefs;
+        _totalPages = imageRefs.length;
         _currentPreviewPage = 1;
-        _activePreviewPage = pages.first;
+        _activePreviewPage = firstPreview;
         _cleanedPreviewBytes = null;
         _manualBlankBoxes.clear();
         _savedOutputs = const <HistoryRecord>[];
       });
       if (_autoMatchBackground) {
-        await _refreshSampledColor(pages.first.imageBytes);
+        await _refreshSampledColor(firstPreview.imageBytes);
       }
       await _refreshCleanedPreviewNow();
     } catch (e) {
@@ -1352,8 +1364,16 @@ class _HeaderFooterEditorScreenState
       } finally {
         if (mounted) setState(() => _isBusy = false);
       }
-    } else if (pageNumber >= 1 && pageNumber <= _loadedImages.length) {
-      final editable = _loadedImages[pageNumber - 1];
+    } else if (pageNumber >= 1 && pageNumber <= _imageInputs.length) {
+      final refMeta = _imageInputs[pageNumber - 1];
+      final bytes = await File(refMeta.path).readAsBytes();
+      final editable = EditableMarginPage(
+        pageNumber: pageNumber,
+        imageBytes: bytes,
+        widthPt: refMeta.widthPt,
+        heightPt: refMeta.heightPt,
+      );
+      if (!mounted) return;
       setState(() {
         _currentPreviewPage = pageNumber;
         _activePreviewPage = editable;
@@ -1476,10 +1496,10 @@ class _HeaderFooterEditorScreenState
       final config = _buildCurrentConfig();
       final service = ref.read(headerFooterEditorServiceProvider);
       final result = _isPdfInput
-          ? await service.processPdf(
+          ? await service.processPdfToDisk(
               pdfPath: _pdfPath!,
               config: config,
-              format: HeaderFooterOutputFormat.pdf,
+              format: HeaderFooterOutputFormat.jpg,
               onProgress: (c, t, msg) {
                 if (!mounted) return;
                 setState(() {
@@ -1489,10 +1509,14 @@ class _HeaderFooterEditorScreenState
                 });
               },
             )
-          : await service.processEditablePages(
-              pages: _loadedImages,
+          : await service.processImageFilesToDisk(
+              imageInputs: _imageInputs
+                  .map(
+                    (e) => (path: e.path, widthPt: e.widthPt, heightPt: e.heightPt),
+                  )
+                  .toList(growable: false),
               config: config,
-              format: HeaderFooterOutputFormat.pdf,
+              format: HeaderFooterOutputFormat.jpg,
               onProgress: (c, t, msg) {
                 if (!mounted) return;
                 setState(() {
@@ -1510,10 +1534,15 @@ class _HeaderFooterEditorScreenState
         _progressTotal = null;
       });
 
+      final diskPagePaths = result.outputImageFiles
+          .map((e) => (pageNumber: e.pageNumber, imagePath: e.file.path))
+          .toList(growable: false);
+
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => PdfToWordScreen(
-            initialCleanedPages: result.cleanedPages,
+            initialCleanedImagePaths: diskPagePaths,
+            initialOwnedTempDir: result.stagingDirPath,
             initialTitle: baseTitle,
             initialTopIgnoreFraction: effectiveTop,
             initialBottomIgnoreFraction: effectiveBottom,
@@ -1546,12 +1575,13 @@ class _HeaderFooterEditorScreenState
       _progressTotal = _totalPages;
     });
 
+    String? stagingDirToClean;
     try {
       final config = _buildCurrentConfig();
 
       final service = ref.read(headerFooterEditorServiceProvider);
       final result = _isPdfInput
-          ? await service.processPdf(
+          ? await service.processPdfToDisk(
               pdfPath: _pdfPath!,
               config: config,
               format: format,
@@ -1564,8 +1594,12 @@ class _HeaderFooterEditorScreenState
                 });
               },
             )
-          : await service.processEditablePages(
-              pages: _loadedImages,
+          : await service.processImageFilesToDisk(
+              imageInputs: _imageInputs
+                  .map(
+                    (e) => (path: e.path, widthPt: e.widthPt, heightPt: e.heightPt),
+                  )
+                  .toList(growable: false),
               config: config,
               format: format,
               onProgress: (c, t, msg) {
@@ -1577,6 +1611,7 @@ class _HeaderFooterEditorScreenState
                 });
               },
             );
+      stagingDirToClean = result.stagingDirPath;
 
       final baseTitle = _titleCtrl.text.trim().isEmpty
           ? 'Edited_Header_Footer'
@@ -1584,10 +1619,11 @@ class _HeaderFooterEditorScreenState
       final saver = ref.read(fileSaveServiceProvider);
       final savedList = <HistoryRecord>[];
 
-      if (format == HeaderFooterOutputFormat.pdf && result.pdfBytes != null) {
+      if (format == HeaderFooterOutputFormat.pdf &&
+          result.outputPdfFile != null) {
         savedList.add(
-          await saver.saveBytes(
-            bytes: result.pdfBytes!,
+          await saver.saveStreamedFile(
+            sourceFile: result.outputPdfFile!,
             title: baseTitle,
             extension: 'pdf',
             toolName: 'Header & Footer Editor',
@@ -1595,11 +1631,11 @@ class _HeaderFooterEditorScreenState
           ),
         );
       } else {
-        for (final pageImg in result.imagePages) {
+        for (final pageImg in result.outputImageFiles) {
           savedList.add(
-            await saver.saveBytes(
-              bytes: pageImg.bytes,
-              title: result.imagePages.length == 1
+            await saver.saveStreamedFile(
+              sourceFile: pageImg.file,
+              title: result.outputImageFiles.length == 1
                   ? baseTitle
                   : '${baseTitle}_P${pageImg.pageNumber}',
               extension: format.extension,
@@ -1626,6 +1662,14 @@ class _HeaderFooterEditorScreenState
         context,
       ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
     } finally {
+      if (stagingDirToClean != null) {
+        final d = Directory(stagingDirToClean);
+        if (await d.exists()) {
+          try {
+            await d.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
       if (mounted) {
         setState(() {
           _isBusy = false;

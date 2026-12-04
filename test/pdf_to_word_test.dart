@@ -1,17 +1,20 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:offlineerp/core/router/app_router.dart';
 import 'package:offlineerp/core/router/app_routes.dart';
 import 'package:offlineerp/features/header_footer_editor/services/header_footer_editor_service.dart';
 import 'package:offlineerp/features/pdf_to_word/presentation/pdf_to_word_screen.dart';
 import 'package:offlineerp/features/pdf_to_word/services/pdf_to_word_service.dart';
 import 'package:offlineerp/features/tools/domain/tool_definition.dart';
+import 'package:path/path.dart' as p;
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 Uint8List _buildDigitalEnglishPdfBytes() {
@@ -56,8 +59,9 @@ Uint8List _buildDigitalEnglishPdfBytes() {
   return bytes;
 }
 
-String _readXmlEntry(Uint8List docxBytes, String entryName) {
-  final archive = ZipDecoder().decodeBytes(docxBytes);
+String _readXmlEntry(Uint8List? docxBytes, String entryName) {
+  expect(docxBytes, isNotNull);
+  final archive = ZipDecoder().decodeBytes(docxBytes!);
   final file = archive.findFile(entryName);
   expect(file, isNotNull, reason: 'Missing $entryName in .docx archive');
   return utf8.decode(file!.content as List<int>);
@@ -322,6 +326,126 @@ void main() {
         final docXml = _readXmlEntry(res.docxBytes, 'word/document.xml');
         expect(docXml.contains('COACHING LOGO'), isFalse);
         expect(docXml, contains('1. Real Question Here'));
+      },
+    );
+
+    test(
+      'Zero-RAM convertPdfToDisk streams document_body.xml via IOSink, zips with ZipFileEncoder, and deletes temp dir',
+      () async {
+        final tempRoot = Directory.systemTemp.createTempSync('p2w_disk_test_');
+        try {
+          final pdfFile = File(p.join(tempRoot.path, 'digital_exam.pdf'));
+          await pdfFile.writeAsBytes(_buildDigitalEnglishPdfBytes(), flush: true);
+
+          final res = await service.convertPdfToDisk(
+            pdfPath: pdfFile.path,
+            workRootDir: tempRoot,
+            config: const PdfToWordConfig(
+              engine: WordExtractionEngine.digitalUnicode,
+              columnMode: WordColumnMode.singleColumn,
+              ignoreHeaderFooter: true,
+              topIgnoreFraction: 0.08,
+              bottomIgnoreFraction: 0.08,
+              insertPageBreaks: true,
+            ),
+          );
+
+          expect(res.outputDocxFile, isNotNull);
+          expect(await res.outputDocxFile!.exists(), isTrue);
+          expect(res.docxBytes, isNull); // Zero-RAM: no bytes retained on result
+          expect(res.pageCount, 2);
+
+          final leftoverWorkDirs = tempRoot
+              .listSync()
+              .whereType<Directory>()
+              .where(
+                (d) => p.basename(d.path).startsWith('docforge_p2w_work_'),
+              );
+          expect(leftoverWorkDirs, isEmpty);
+
+          final docxBytes = await res.readDocxBytes();
+          final docXml = _readXmlEntry(docxBytes, 'word/document.xml');
+          _readXmlEntry(docxBytes, 'word/styles.xml');
+          _readXmlEntry(docxBytes, '[Content_Types].xml');
+          expect(docXml.contains('Header Text Top Margin'), isFalse);
+          expect(docXml, contains('Q. 1. Capital of India?'));
+          expect(docXml, contains('<w:br w:type="page"/>'));
+          expect(docXml, contains('Q. 2. National River?'));
+        } finally {
+          if (tempRoot.existsSync()) {
+            tempRoot.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
+
+    test(
+      'Zero-RAM convertCleanedPagePathsToDisk processes 1 page at a time via Devanagari OCR callback and ZipFileEncoder',
+      () async {
+        final tempRoot = Directory.systemTemp.createTempSync('p2w_ocr_test_');
+        try {
+          final blankImg = img.Image(width: 400, height: 600);
+          img.fill(blankImg, color: img.ColorRgb8(255, 255, 255));
+          final p1File = File(p.join(tempRoot.path, 'clean_0001.jpg'));
+          final p2File = File(p.join(tempRoot.path, 'clean_0002.jpg'));
+          await p1File.writeAsBytes(img.encodeJpg(blankImg), flush: true);
+          await p2File.writeAsBytes(img.encodeJpg(blankImg), flush: true);
+
+          var callIdx = 0;
+          final ocrService = PdfToWordService(
+            ocrRecognizer: (file) async {
+              callIdx++;
+              if (callIdx == 1) {
+                return const [
+                  WordLineElement(
+                    text: 'प्रश्न 1. गंगा नदी',
+                    left: 30,
+                    top: 120,
+                    width: 240,
+                    height: 22,
+                  ),
+                ];
+              }
+              return const [
+                WordLineElement(
+                  text: 'प्रश्न 2. यमुना नदी',
+                  left: 30,
+                  top: 120,
+                  width: 240,
+                  height: 22,
+                ),
+              ];
+            },
+          );
+
+          final res = await ocrService.convertCleanedPagePathsToDisk(
+            cleanedPageFiles: [
+              (pageNumber: 1, imagePath: p1File.path),
+              (pageNumber: 2, imagePath: p2File.path),
+            ],
+            workRootDir: tempRoot,
+            config: const PdfToWordConfig(
+              ignoreHeaderFooter: false,
+              insertPageBreaks: true,
+            ),
+          );
+
+          expect(res.outputDocxFile, isNotNull);
+          expect(await res.outputDocxFile!.exists(), isTrue);
+          expect(res.ocrPageCount, 2);
+
+          final docXml = _readXmlEntry(
+            await res.readDocxBytes(),
+            'word/document.xml',
+          );
+          expect(docXml, contains('प्रश्न 1. गंगा नदी'));
+          expect(docXml, contains('<w:br w:type="page"/>'));
+          expect(docXml, contains('प्रश्न 2. यमुना नदी'));
+        } finally {
+          if (tempRoot.existsSync()) {
+            tempRoot.deleteSync(recursive: true);
+          }
+        }
       },
     );
   });

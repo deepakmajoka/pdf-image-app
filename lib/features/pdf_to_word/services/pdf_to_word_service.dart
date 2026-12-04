@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -135,10 +135,13 @@ class PdfToWordConfig {
   final List<ManualBlankBox> manualBlankBoxes;
 }
 
-/// Final generated `.docx` bytes and conversion diagnostics.
+/// Final generated `.docx` output (disk-backed [outputDocxFile] or small test
+/// [docxBytes]) and conversion diagnostics.
 class PdfToWordResult {
   const PdfToWordResult({
-    required this.docxBytes,
+    this.docxBytes,
+    this.outputDocxFile,
+    this.stagingDirPath,
     required this.pageCount,
     required this.paragraphCount,
     required this.ocrPageCount,
@@ -147,13 +150,25 @@ class PdfToWordResult {
     required this.previewText,
   });
 
-  final Uint8List docxBytes;
+  final Uint8List? docxBytes;
+
+  /// Staged `.docx` file written cleanly via `IOSink` + `ZipFileEncoder`.
+  final File? outputDocxFile;
+  final String? stagingDirPath;
   final int pageCount;
   final int paragraphCount;
   final int ocrPageCount;
   final int digitalPageCount;
   final int boldQuestionCount;
   final String previewText;
+
+  Future<Uint8List> readDocxBytes() async {
+    if (docxBytes != null) return docxBytes!;
+    if (outputDocxFile != null && await outputDocxFile!.exists()) {
+      return outputDocxFile!.readAsBytes();
+    }
+    throw StateError('No .docx output available.');
+  }
 }
 
 typedef WordOcrRecognizer =
@@ -167,6 +182,7 @@ class PdfToWordService {
 
   static const int _maxOcrDimension = 2480;
   static const int _printableA4WidthTwips = 10466; // 11906 - (720 * 2)
+  static const int _digitalWindowSize = 15;
 
   final WordOcrRecognizer _ocrRecognizer;
 
@@ -182,44 +198,374 @@ class PdfToWordService {
     r"(iz'u|mÙkj|Hkkjr|fdlh|;fn|[A-Za-z][';~^\\][A-Za-z])",
   );
 
-  /// Converts a local PDF file directly into a UTF-8 `.docx` archive.
+  /// Zero-RAM page-by-page disk-streaming PDF to MS Word (`.docx`) converter.
+  ///
+  /// Processes 1 page at a time -> appends OOXML paragraphs directly to a
+  /// temporary `document_body.xml` file via `IOSink` -> releases image/page
+  /// buffers immediately -> assembles final `.docx` on disk inside
+  /// `Isolate.run()` using `ZipFileEncoder` -> deletes temporary artifacts.
   Future<PdfToWordResult> convertPdfFile({
     required String pdfPath,
     required PdfToWordConfig config,
+    Directory? workRootDir,
+    void Function(int currentPage, int totalPages, String message)? onProgress,
+  }) {
+    return convertPdfToDisk(
+      pdfPath: pdfPath,
+      config: config,
+      workRootDir: workRootDir,
+      onProgress: onProgress,
+    );
+  }
+
+  /// Streams a PDF file page-by-page into a staged `.docx` file on disk
+  /// without accumulating extracted pages or ZIP buffers in RAM.
+  Future<PdfToWordResult> convertPdfToDisk({
+    required String pdfPath,
+    required PdfToWordConfig config,
+    Directory? workRootDir,
     void Function(int currentPage, int totalPages, String message)? onProgress,
   }) async {
     await PdfErrorHelper.validatePdfFile(pdfPath);
-    final pdfBytes = await File(pdfPath).readAsBytes();
 
-    final pages = await extractPagesFromPdf(
-      pdfPath: pdfPath,
-      pdfBytes: pdfBytes,
-      config: config,
-      onProgress: onProgress,
+    final baseTemp = workRootDir ?? await getTemporaryDirectory();
+    final runId = DateTime.now().microsecondsSinceEpoch;
+    final workDir = Directory(p.join(baseTemp.path, 'docforge_p2w_work_$runId'));
+    final stagingDir = Directory(
+      p.join(baseTemp.path, 'docforge_p2w_stage_$runId'),
     );
+    await workDir.create(recursive: true);
+    await stagingDir.create(recursive: true);
 
-    return buildDocxFromPages(pages: pages, config: config);
+    final bodyFile = File(p.join(workDir.path, 'document_body.xml'));
+    IOSink? bodySink;
+    pdfx.PdfDocument? lazyPdfxDoc;
+
+    try {
+      onProgress?.call(0, 1, 'Inspecting PDF pages...');
+      final totalPages = config.engine == WordExtractionEngine.devanagariOcr
+          ? await _getPdfPageCountSafe(pdfPath)
+          : await Isolate.run(() => _getDigitalPdfPageCountSync(pdfPath));
+
+      if (totalPages <= 0) {
+        throw StateError('The selected PDF contains no pages.');
+      }
+
+      bodySink = bodyFile.openWrite(encoding: utf8);
+      var totalParagraphs = 0;
+      var ocrPages = 0;
+      var digitalPages = 0;
+      var boldQuestions = 0;
+      final previewBuf = StringBuffer();
+
+      Future<WordPageExtraction> ocrSinglePage(int pageNumber) async {
+        lazyPdfxDoc ??= await pdfx.PdfDocument.openFile(pdfPath);
+        final pdfPage = await lazyPdfxDoc!.getPage(pageNumber);
+        Uint8List? renderedBytes;
+        try {
+          final wPt = pdfPage.width > 0 ? pdfPage.width : 595.0;
+          final hPt = pdfPage.height > 0 ? pdfPage.height : 842.0;
+          var targetW = math.max(1, (wPt * 2.8).round());
+          var targetH = math.max(1, (hPt * 2.8).round());
+          final maxSide = math.max(targetW, targetH);
+          if (maxSide > _maxOcrDimension) {
+            final ratio = _maxOcrDimension / maxSide;
+            targetW = math.max(1, (targetW * ratio).round());
+            targetH = math.max(1, (targetH * ratio).round());
+          }
+          final rendered = await pdfPage.render(
+            width: targetW.toDouble(),
+            height: targetH.toDouble(),
+            format: pdfx.PdfPageImageFormat.jpeg,
+            backgroundColor: '#FFFFFF',
+          );
+          if (rendered == null || rendered.bytes.isEmpty) {
+            return WordPageExtraction(
+              pageNumber: pageNumber,
+              pageWidth: wPt,
+              pageHeight: hPt,
+              lines: const <WordLineElement>[],
+              usedOcr: true,
+            );
+          }
+          renderedBytes = rendered.bytes;
+        } finally {
+          await pdfPage.close();
+        }
+
+        final imgRef = renderedBytes;
+        renderedBytes = null;
+        final ocrRes = await _runOcrOnImageBytes(
+          pageBytes: imgRef,
+          workDir: workDir,
+          pageNumber: pageNumber,
+          applyWatermarkCleaner: config.cleanWatermarkBeforeOcr,
+          watermarkStrength: config.watermarkStrength,
+        );
+        return WordPageExtraction(
+          pageNumber: pageNumber,
+          pageWidth: ocrRes.width,
+          pageHeight: ocrRes.height,
+          lines: ocrRes.lines,
+          usedOcr: true,
+        );
+      }
+
+      if (config.engine == WordExtractionEngine.devanagariOcr) {
+        for (var pNum = 1; pNum <= totalPages; pNum++) {
+          onProgress?.call(
+            pNum,
+            totalPages,
+            'Devanagari OCR & streaming page $pNum of $totalPages...',
+          );
+          await Future<void>.delayed(Duration.zero);
+
+          final pageData = await ocrSinglePage(pNum);
+          final stats = _appendPageXmlToSink(
+            sink: bodySink,
+            page: pageData,
+            config: config,
+            isLastPage: pNum == totalPages,
+            previewBuf: previewBuf,
+          );
+          totalParagraphs += stats.paragraphs;
+          boldQuestions += stats.bolds;
+          ocrPages++;
+          if (pNum % 15 == 0) await bodySink.flush();
+        }
+      } else {
+        for (
+          var start = 1;
+          start <= totalPages;
+          start += _digitalWindowSize
+        ) {
+          final end = math.min(totalPages, start + _digitalWindowSize - 1);
+          final window = await Isolate.run(
+            () => _extractDigitalWindowSync(
+              pdfPath: pdfPath,
+              startPage: start,
+              endPage: end,
+            ),
+          );
+
+          for (final digitalPage in window) {
+            final pNum = digitalPage.pageNumber;
+            final needsOcr =
+                config.engine == WordExtractionEngine.auto &&
+                (digitalPage.lines.isEmpty ||
+                    looksLikeLegacyHindiFontOrGarbled(digitalPage.lines));
+
+            onProgress?.call(
+              pNum,
+              totalPages,
+              needsOcr
+                  ? 'Devanagari OCR on page $pNum of $totalPages...'
+                  : 'Streaming page $pNum of $totalPages to .docx...',
+            );
+            await Future<void>.delayed(Duration.zero);
+
+            final effectivePage = needsOcr
+                ? await ocrSinglePage(pNum)
+                : digitalPage;
+            final stats = _appendPageXmlToSink(
+              sink: bodySink,
+              page: effectivePage,
+              config: config,
+              isLastPage: pNum == totalPages,
+              previewBuf: previewBuf,
+            );
+            totalParagraphs += stats.paragraphs;
+            boldQuestions += stats.bolds;
+            if (effectivePage.usedOcr) {
+              ocrPages++;
+            } else {
+              digitalPages++;
+            }
+            if (pNum % 15 == 0) await bodySink.flush();
+          }
+        }
+      }
+
+      await bodySink.flush();
+      await bodySink.close();
+      bodySink = null;
+
+      await lazyPdfxDoc?.close();
+      lazyPdfxDoc = null;
+
+      onProgress?.call(
+        totalPages,
+        totalPages,
+        'Packing .docx archive on disk...',
+      );
+
+      final stagedDocxPath = p.join(stagingDir.path, 'output.docx');
+      await _finalizeStreamedBodyIntoDocx(
+        workDir: workDir,
+        bodyFile: bodyFile,
+        outputDocxPath: stagedDocxPath,
+        totalParagraphs: totalParagraphs,
+        config: config,
+      );
+
+      return PdfToWordResult(
+        outputDocxFile: File(stagedDocxPath),
+        stagingDirPath: stagingDir.path,
+        pageCount: totalPages,
+        paragraphCount: totalParagraphs,
+        ocrPageCount: ocrPages,
+        digitalPageCount: digitalPages,
+        boldQuestionCount: boldQuestions,
+        previewText: previewBuf.toString().trim(),
+      );
+    } finally {
+      try {
+        await bodySink?.close();
+      } catch (_) {}
+      try {
+        await lazyPdfxDoc?.close();
+      } catch (_) {}
+      if (await workDir.exists()) {
+        try {
+          await workDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
   }
 
-  /// Converts already-cleaned [EditableMarginPage] images (e.g. direct export
-  /// from Header & Footer + Watermark Remover) via Devanagari OCR into `.docx`.
+  /// Streams a list of already-cleaned disk image paths 1 page at a time via
+  /// Devanagari OCR directly to `document_body.xml` and `ZipFileEncoder` `.docx`.
+  Future<PdfToWordResult> convertCleanedPagePathsToDisk({
+    required List<({int pageNumber, String imagePath})> cleanedPageFiles,
+    required PdfToWordConfig config,
+    Directory? workRootDir,
+    void Function(int currentPage, int totalPages, String message)? onProgress,
+  }) async {
+    if (cleanedPageFiles.isEmpty) {
+      throw ArgumentError('No cleaned pages available to convert to Word.');
+    }
+
+    final baseTemp = workRootDir ?? await getTemporaryDirectory();
+    final runId = DateTime.now().microsecondsSinceEpoch;
+    final workDir = Directory(p.join(baseTemp.path, 'docforge_p2wc_work_$runId'));
+    final stagingDir = Directory(
+      p.join(baseTemp.path, 'docforge_p2wc_stage_$runId'),
+    );
+    await workDir.create(recursive: true);
+    await stagingDir.create(recursive: true);
+
+    final bodyFile = File(p.join(workDir.path, 'document_body.xml'));
+    IOSink? bodySink;
+
+    try {
+      bodySink = bodyFile.openWrite(encoding: utf8);
+      final total = cleanedPageFiles.length;
+      var totalParagraphs = 0;
+      var boldQuestions = 0;
+      final previewBuf = StringBuffer();
+
+      for (var i = 0; i < total; i++) {
+        final item = cleanedPageFiles[i];
+        onProgress?.call(
+          i + 1,
+          total,
+          'Running Devanagari OCR on cleaned page ${i + 1} of $total...',
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        final rawBytes = await File(item.imagePath).readAsBytes();
+        final ocrResult = await _runOcrOnImageBytes(
+          pageBytes: rawBytes,
+          workDir: workDir,
+          pageNumber: item.pageNumber,
+          applyWatermarkCleaner: false,
+          watermarkStrength: config.watermarkStrength,
+        );
+
+        final pageData = WordPageExtraction(
+          pageNumber: item.pageNumber,
+          pageWidth: ocrResult.width,
+          pageHeight: ocrResult.height,
+          lines: ocrResult.lines,
+          usedOcr: true,
+        );
+        final stats = _appendPageXmlToSink(
+          sink: bodySink,
+          page: pageData,
+          config: config,
+          isLastPage: i == total - 1,
+          previewBuf: previewBuf,
+        );
+        totalParagraphs += stats.paragraphs;
+        boldQuestions += stats.bolds;
+        if ((i + 1) % 10 == 0) await bodySink.flush();
+      }
+
+      await bodySink.flush();
+      await bodySink.close();
+      bodySink = null;
+
+      final stagedDocxPath = p.join(stagingDir.path, 'cleaned_output.docx');
+      await _finalizeStreamedBodyIntoDocx(
+        workDir: workDir,
+        bodyFile: bodyFile,
+        outputDocxPath: stagedDocxPath,
+        totalParagraphs: totalParagraphs,
+        config: config,
+      );
+
+      return PdfToWordResult(
+        outputDocxFile: File(stagedDocxPath),
+        stagingDirPath: stagingDir.path,
+        pageCount: total,
+        paragraphCount: totalParagraphs,
+        ocrPageCount: total,
+        digitalPageCount: 0,
+        boldQuestionCount: boldQuestions,
+        previewText: previewBuf.toString().trim(),
+      );
+    } finally {
+      try {
+        await bodySink?.close();
+      } catch (_) {}
+      if (await workDir.exists()) {
+        try {
+          await workDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Converts already-cleaned in-memory [EditableMarginPage] objects via streamed
+  /// `IOSink` + `ZipFileEncoder` directly to a staged disk `.docx` file.
   Future<PdfToWordResult> convertCleanedPages({
     required List<EditableMarginPage> cleanedPages,
     required PdfToWordConfig config,
+    Directory? workRootDir,
     void Function(int currentPage, int totalPages, String message)? onProgress,
   }) async {
     if (cleanedPages.isEmpty) {
       throw ArgumentError('No cleaned pages available to convert to Word.');
     }
 
-    final extractedPages = <WordPageExtraction>[];
-    final tempDir = await getTemporaryDirectory();
-    final workDir = Directory(p.join(tempDir.path, 'docforge_pdf_to_word'));
-    if (!await workDir.exists()) {
-      await workDir.create(recursive: true);
-    }
+    final baseTemp = workRootDir ?? await getTemporaryDirectory();
+    final runId = DateTime.now().microsecondsSinceEpoch;
+    final workDir = Directory(p.join(baseTemp.path, 'docforge_p2wm_work_$runId'));
+    final stagingDir = Directory(
+      p.join(baseTemp.path, 'docforge_p2wm_stage_$runId'),
+    );
+    await workDir.create(recursive: true);
+    await stagingDir.create(recursive: true);
+
+    final bodyFile = File(p.join(workDir.path, 'document_body.xml'));
+    IOSink? bodySink;
 
     try {
+      bodySink = bodyFile.openWrite(encoding: utf8);
+      var totalParagraphs = 0;
+      var boldQuestions = 0;
+      final previewBuf = StringBuffer();
+
       for (var i = 0; i < cleanedPages.length; i++) {
         final page = cleanedPages[i];
         onProgress?.call(
@@ -236,25 +582,204 @@ class PdfToWordService {
           applyWatermarkCleaner: false,
           watermarkStrength: config.watermarkStrength,
         );
-        extractedPages.add(
-          WordPageExtraction(
-            pageNumber: page.pageNumber,
-            pageWidth: ocrResult.width,
-            pageHeight: ocrResult.height,
-            lines: ocrResult.lines,
-            usedOcr: true,
-          ),
+        final extracted = WordPageExtraction(
+          pageNumber: page.pageNumber,
+          pageWidth: ocrResult.width,
+          pageHeight: ocrResult.height,
+          lines: ocrResult.lines,
+          usedOcr: true,
         );
+        final stats = _appendPageXmlToSink(
+          sink: bodySink,
+          page: extracted,
+          config: config,
+          isLastPage: i == cleanedPages.length - 1,
+          previewBuf: previewBuf,
+        );
+        totalParagraphs += stats.paragraphs;
+        boldQuestions += stats.bolds;
       }
+
+      await bodySink.flush();
+      await bodySink.close();
+      bodySink = null;
+
+      final stagedDocxPath = p.join(stagingDir.path, 'cleaned_output.docx');
+      await _finalizeStreamedBodyIntoDocx(
+        workDir: workDir,
+        bodyFile: bodyFile,
+        outputDocxPath: stagedDocxPath,
+        totalParagraphs: totalParagraphs,
+        config: config,
+      );
+
+      return PdfToWordResult(
+        outputDocxFile: File(stagedDocxPath),
+        stagingDirPath: stagingDir.path,
+        pageCount: cleanedPages.length,
+        paragraphCount: totalParagraphs,
+        ocrPageCount: cleanedPages.length,
+        digitalPageCount: 0,
+        boldQuestionCount: boldQuestions,
+        previewText: previewBuf.toString().trim(),
+      );
     } finally {
+      try {
+        await bodySink?.close();
+      } catch (_) {}
       if (await workDir.exists()) {
         try {
           await workDir.delete(recursive: true);
         } catch (_) {}
       }
     }
+  }
 
-    return buildDocxFromPages(pages: extractedPages, config: config);
+  /// Streams pre-extracted [pages] 1-at-a-time through `IOSink` (`document_body.xml`)
+  /// and packs the `.docx` archive on disk inside `Isolate.run()` using `ZipFileEncoder`.
+  Future<PdfToWordResult> streamPagesToDocxFile({
+    required List<WordPageExtraction> pages,
+    required PdfToWordConfig config,
+    Directory? workRootDir,
+  }) async {
+    final baseTemp = workRootDir ?? await getTemporaryDirectory();
+    final runId = DateTime.now().microsecondsSinceEpoch;
+    final workDir = Directory(p.join(baseTemp.path, 'docforge_p2ws_work_$runId'));
+    final stagingDir = Directory(
+      p.join(baseTemp.path, 'docforge_p2ws_stage_$runId'),
+    );
+    await workDir.create(recursive: true);
+    await stagingDir.create(recursive: true);
+
+    final bodyFile = File(p.join(workDir.path, 'document_body.xml'));
+    IOSink? bodySink;
+
+    try {
+      bodySink = bodyFile.openWrite(encoding: utf8);
+      var totalParagraphs = 0;
+      var ocrPages = 0;
+      var digitalPages = 0;
+      var boldQuestions = 0;
+      final previewBuf = StringBuffer();
+
+      for (var i = 0; i < pages.length; i++) {
+        final page = pages[i];
+        if (page.usedOcr) {
+          ocrPages++;
+        } else {
+          digitalPages++;
+        }
+        final stats = _appendPageXmlToSink(
+          sink: bodySink,
+          page: page,
+          config: config,
+          isLastPage: i == pages.length - 1,
+          previewBuf: previewBuf,
+        );
+        totalParagraphs += stats.paragraphs;
+        boldQuestions += stats.bolds;
+      }
+
+      await bodySink.flush();
+      await bodySink.close();
+      bodySink = null;
+
+      final stagedDocxPath = p.join(stagingDir.path, 'streamed_output.docx');
+      await _finalizeStreamedBodyIntoDocx(
+        workDir: workDir,
+        bodyFile: bodyFile,
+        outputDocxPath: stagedDocxPath,
+        totalParagraphs: totalParagraphs,
+        config: config,
+      );
+
+      return PdfToWordResult(
+        outputDocxFile: File(stagedDocxPath),
+        stagingDirPath: stagingDir.path,
+        pageCount: pages.length,
+        paragraphCount: totalParagraphs,
+        ocrPageCount: ocrPages,
+        digitalPageCount: digitalPages,
+        boldQuestionCount: boldQuestions,
+        previewText: previewBuf.toString().trim(),
+      );
+    } finally {
+      try {
+        await bodySink?.close();
+      } catch (_) {}
+      if (await workDir.exists()) {
+        try {
+          await workDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+  }
+
+  ({int paragraphs, int bolds}) _appendPageXmlToSink({
+    required IOSink sink,
+    required WordPageExtraction page,
+    required PdfToWordConfig config,
+    required bool isLastPage,
+    required StringBuffer previewBuf,
+  }) {
+    final paragraphs = reconstructPageLayout(page: page, config: config);
+    var pCount = 0;
+    var bCount = 0;
+    for (final para in paragraphs) {
+      pCount++;
+      if (para.isBoldParagraph) bCount++;
+      if (previewBuf.length < 1800) {
+        previewBuf.writeln(para.plainText);
+      }
+      sink.writeln(_paragraphToOoxml(para, config: config));
+    }
+
+    if (config.insertPageBreaks && !isLastPage) {
+      sink.writeln('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+    }
+    return (paragraphs: pCount, bolds: bCount);
+  }
+
+  Future<void> _finalizeStreamedBodyIntoDocx({
+    required Directory workDir,
+    required File bodyFile,
+    required String outputDocxPath,
+    required int totalParagraphs,
+    required PdfToWordConfig config,
+  }) async {
+    final documentXmlFile = File(p.join(workDir.path, 'word_document.xml'));
+    final docSink = documentXmlFile.openWrite(encoding: utf8);
+    try {
+      docSink.write(_documentXmlHeader);
+      if (totalParagraphs > 0 && await bodyFile.exists()) {
+        await docSink.addStream(bodyFile.openRead());
+      } else {
+        docSink.writeln(_emptyFallbackParagraphXml);
+      }
+      docSink.write(_documentXmlFooter);
+      await docSink.flush();
+    } finally {
+      await docSink.close();
+    }
+
+    if (await bodyFile.exists()) {
+      try {
+        await bodyFile.delete();
+      } catch (_) {}
+    }
+
+    final stylesXml = _buildStylesXml(config: config);
+    final docXmlPath = documentXmlFile.path;
+    await Isolate.run(
+      () => _packDocxWithZipFileEncoderSync(
+        outputDocxPath: outputDocxPath,
+        documentXmlFilePath: docXmlPath,
+        stylesXml: stylesXml,
+        contentTypesXml: _contentTypesXml,
+        rootRelsXml: _rootRelsXml,
+        documentRelsXml: _documentRelsXml,
+      ),
+    );
   }
 
   /// Extracts positioned text lines per page using Engine A (Syncfusion Digital
@@ -810,20 +1335,27 @@ class PdfToWordService {
     return buf.toString();
   }
 
+  static const String _documentXmlHeader =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
+      '  <w:body>\n';
+
+  static const String _documentXmlFooter =
+      '\n    <w:sectPr>\n'
+      '      <w:pgSz w:w="11906" w:h="16838"/>\n'
+      '      <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>\n'
+      '    </w:sectPr>\n'
+      '  </w:body>\n'
+      '</w:document>';
+
+  static const String _emptyFallbackParagraphXml =
+      '<w:p><w:r><w:t xml:space="preserve">(No extractable text found on the selected PDF pages.)</w:t></w:r></w:p>';
+
   static String _buildDocumentXml(
     String bodyInnerXml, {
     required PdfToWordConfig config,
   }) {
-    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <w:body>
-$bodyInnerXml
-    <w:sectPr>
-      <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>
-    </w:sectPr>
-  </w:body>
-</w:document>''';
+    return '$_documentXmlHeader$bodyInnerXml$_documentXmlFooter';
   }
 
   static String _buildStylesXml({required PdfToWordConfig config}) {
@@ -991,3 +1523,100 @@ $bodyInnerXml
 final pdfToWordServiceProvider = Provider<PdfToWordService>(
   (ref) => PdfToWordService(),
 );
+
+int _getDigitalPdfPageCountSync(String pdfPath) {
+  final raw = File(pdfPath).readAsBytesSync();
+  final doc = sf.PdfDocument(inputBytes: raw);
+  try {
+    return doc.pages.count;
+  } finally {
+    doc.dispose();
+  }
+}
+
+List<WordPageExtraction> _extractDigitalWindowSync({
+  required String pdfPath,
+  required int startPage,
+  required int endPage,
+}) {
+  final raw = File(pdfPath).readAsBytesSync();
+  final doc = sf.PdfDocument(inputBytes: raw);
+  try {
+    final extractor = sf.PdfTextExtractor(doc);
+    final out = <WordPageExtraction>[];
+    final safeStart = math.max(1, startPage);
+    final safeEnd = math.min(doc.pages.count, endPage);
+
+    for (var pNum = safeStart; pNum <= safeEnd; pNum++) {
+      final idx = pNum - 1;
+      final pageSize = doc.pages[idx].size;
+      final textLines = extractor.extractTextLines(
+        startPageIndex: idx,
+        endPageIndex: idx,
+      );
+      final lines = <WordLineElement>[];
+      for (final tl in textLines) {
+        final clean = tl.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (clean.isEmpty) continue;
+        final rect = tl.bounds;
+        lines.add(
+          WordLineElement(
+            text: clean,
+            left: rect.left,
+            top: rect.top,
+            width: math.max(1.0, rect.width),
+            height: math.max(1.0, rect.height),
+          ),
+        );
+      }
+      out.add(
+        WordPageExtraction(
+          pageNumber: pNum,
+          pageWidth: pageSize.width > 0 ? pageSize.width : 595.0,
+          pageHeight: pageSize.height > 0 ? pageSize.height : 842.0,
+          lines: lines,
+          usedOcr: false,
+        ),
+      );
+    }
+    return out;
+  } finally {
+    doc.dispose();
+  }
+}
+
+void _packDocxWithZipFileEncoderSync({
+  required String outputDocxPath,
+  required String documentXmlFilePath,
+  required String stylesXml,
+  required String contentTypesXml,
+  required String rootRelsXml,
+  required String documentRelsXml,
+}) {
+  final outFile = File(outputDocxPath);
+  if (!outFile.parent.existsSync()) {
+    outFile.parent.createSync(recursive: true);
+  }
+  final encoder = ZipFileEncoder();
+  encoder.create(outputDocxPath);
+  try {
+    encoder.addArchiveFile(
+      PdfToWordService._utf8File('[Content_Types].xml', contentTypesXml),
+    );
+    encoder.addArchiveFile(
+      PdfToWordService._utf8File('_rels/.rels', rootRelsXml),
+    );
+    encoder.addArchiveFile(
+      PdfToWordService._utf8File(
+        'word/_rels/document.xml.rels',
+        documentRelsXml,
+      ),
+    );
+    encoder.addArchiveFile(
+      PdfToWordService._utf8File('word/styles.xml', stylesXml),
+    );
+    encoder.addFileSync(File(documentXmlFilePath), 'word/document.xml');
+  } finally {
+    encoder.closeSync();
+  }
+}

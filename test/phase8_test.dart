@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +13,8 @@ import 'package:offlineerp/features/pdf_advanced/presentation/sensitive_redact_s
 import 'package:offlineerp/features/pdf_advanced/services/pdf_advanced_service.dart';
 import 'package:offlineerp/features/pdf_toolkit/services/pdf_toolkit_service.dart';
 import 'package:offlineerp/features/tools/domain/tool_definition.dart';
+import 'package:path/path.dart' as p;
+import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 Uint8List _solidTestJpg({
   int width = 300,
@@ -144,4 +148,167 @@ void main() {
     );
     expect(find.text('Header, Footer & Page Numbers'), findsOneWidget);
   });
+
+  test('PdfAdvancedService.parsePageSelectionDetailed validates ranges cleanly', () {
+    final valid = PdfAdvancedService.parsePageSelectionDetailed(
+      '4, 12, 45-50',
+      maxPages: 140,
+    );
+    expect(valid.error, isNull);
+    expect(valid.pages, equals(<int>{4, 12, 45, 46, 47, 48, 49, 50}));
+
+    final outOfRange = PdfAdvancedService.parsePageSelectionDetailed(
+      '4, 200',
+      maxPages: 140,
+    );
+    expect(outOfRange.error, contains('out of range'));
+
+    final badRange = PdfAdvancedService.parsePageSelectionDetailed(
+      '50-45',
+      maxPages: 140,
+    );
+    expect(badRange.error, isNotNull);
+  });
+
+  test(
+    'Fast Syncfusion disk-streamed vector organizer deletes pages from 150-page PDF in < 2s',
+    () async {
+      final tempDir = Directory.systemTemp.createTempSync('org_vec_150_');
+      try {
+        final srcFile = File(p.join(tempDir.path, 'big_150.pdf'));
+        final doc = sf.PdfDocument();
+        final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 12);
+        for (var i = 1; i <= 150; i++) {
+          final pg = doc.pages.add();
+          pg.graphics.drawString(
+            'MarkerPage_$i',
+            font,
+            bounds: const ui.Rect.fromLTWH(40, 60, 300, 24),
+          );
+        }
+        await srcFile.writeAsBytes(doc.saveSync(), flush: true);
+        doc.dispose();
+
+        final removeSet = PdfAdvancedService.parsePageSelectionDetailed(
+          '4, 12, 45-50, 120-121',
+          maxPages: 150,
+        ).pages;
+        final keptItems = [
+          for (var pNum = 1; pNum <= 150; pNum++)
+            if (!removeSet.contains(pNum))
+              PdfOrganizerPageItem(
+                originalPageNumber: pNum,
+                thumbnailBytes: null,
+              ),
+        ];
+
+        final service = PdfAdvancedService();
+        final sw = Stopwatch()..start();
+        final res = await service.rebuildOrganizedPdfToDisk(
+          pdfPath: srcFile.path,
+          items: keptItems,
+          workRootDir: tempDir,
+        );
+        sw.stop();
+
+        expect(res.usedFastVector, isTrue);
+        expect(await res.outputFile.exists(), isTrue);
+        expect(sw.elapsedMilliseconds, lessThan(2000));
+
+        final loaded = sf.PdfDocument(
+          inputBytes: await res.outputFile.readAsBytes(),
+        );
+        try {
+          expect(loaded.pages.count, 140);
+          final ext = sf.PdfTextExtractor(loaded);
+          final fullText = ext.extractText();
+          expect(fullText.contains('MarkerPage_12\r'), isFalse);
+          expect(fullText.contains('MarkerPage_45'), isFalse);
+          expect(fullText.contains('MarkerPage_50'), isFalse);
+          expect(fullText, contains('MarkerPage_13'));
+          expect(fullText, contains('MarkerPage_51'));
+          expect(fullText, contains('MarkerPage_150'));
+        } finally {
+          loaded.dispose();
+        }
+      } finally {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'PdfOrganizerScreen Go-to-Page jump bar highlights page 125 and Delete Pages dialog supports ranges + Undo',
+    (tester) async {
+      final items = List.generate(
+        140,
+        (i) => PdfOrganizerPageItem(
+          originalPageNumber: i + 1,
+          thumbnailBytes: null,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(home: PdfOrganizerScreen(initialTestItems: items)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('140 of 140 pages kept • Drag handles to reorder'),
+        findsOneWidget,
+      );
+
+      // Jump directly to page 125
+      final jumpField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.startsWith('Go to page #') ?? false),
+      );
+      await tester.enterText(jumpField, '125');
+      await tester.tap(find.text('Jump'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Position #125 (Original Page 125)'),
+        findsOneWidget,
+      );
+
+      // Open Delete Pages dialog and remove '4, 12, 45-50' (8 pages)
+      await tester.tap(find.text('Delete Pages'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete Pages by Number'), findsOneWidget);
+      final rangeField = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Pages / Ranges',
+      );
+      await tester.enterText(rangeField, '4, 12, 45-50');
+      await tester.pump();
+
+      expect(
+        find.text('8 page(s) will be removed • 132 page(s) will remain'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Delete 8'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('132 of 140 pages kept • Drag handles to reorder'),
+        findsOneWidget,
+      );
+
+      // Undo deletion via AppBar Undo or SnackBar UNDO
+      await tester.tap(find.text('UNDO'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('140 of 140 pages kept • Drag handles to reorder'),
+        findsOneWidget,
+      );
+    },
+  );
 }

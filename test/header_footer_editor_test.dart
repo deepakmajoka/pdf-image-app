@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import 'package:offlineerp/core/router/app_routes.dart';
 import 'package:offlineerp/features/header_footer_editor/presentation/header_footer_editor_screen.dart';
 import 'package:offlineerp/features/header_footer_editor/services/header_footer_editor_service.dart';
 import 'package:offlineerp/features/tools/domain/tool_definition.dart';
+import 'package:path/path.dart' as p;
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 Uint8List _createSyntheticPagePng({
@@ -356,6 +359,144 @@ void main() {
         final bodyPx = decoded.getPixel(100, 145);
         expect(bodyPx.b.toInt(), greaterThan(180));
         expect(bodyPx.r.toInt(), lessThan(80));
+      },
+    );
+
+    test(
+      'Zero-RAM Vector processPdfToDisk writes modified PDF via IOSink and cleans temp dir',
+      () async {
+        final tempRoot = Directory.systemTemp.createTempSync('hf_vec_test_');
+        try {
+          final inputPdf = File(p.join(tempRoot.path, 'input_multi.pdf'));
+          final doc = sf.PdfDocument();
+          final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 12);
+          final p1 = doc.pages.add();
+          p1.graphics.drawString(
+            'Page 1 Body',
+            font,
+            bounds: const ui.Rect.fromLTWH(40, 200, 300, 24),
+          );
+          final p2 = doc.pages.add();
+          p2.graphics.drawString(
+            'Page 2 Body',
+            font,
+            bounds: const ui.Rect.fromLTWH(40, 200, 300, 24),
+          );
+          await inputPdf.writeAsBytes(doc.saveSync(), flush: true);
+          doc.dispose();
+
+          final result = await service.processPdfToDisk(
+            pdfPath: inputPdf.path,
+            workRootDir: tempRoot,
+            config: const HeaderFooterEditorConfig(
+              mode: HeaderFooterActionMode.replace,
+              topHeaderFraction: 0.08,
+              bottomFooterFraction: 0.08,
+              headerText: 'STREAMED DOC',
+              footerText: 'Page {page} of {total}',
+              scopeMode: PageScopeMode.customRange,
+              customRangeExpression: '2',
+            ),
+            format: HeaderFooterOutputFormat.pdf,
+          );
+
+          expect(result.outputPdfFile, isNotNull);
+          expect(await result.outputPdfFile!.exists(), isTrue);
+          expect(result.pdfBytes, isNull); // Zero-RAM: no bytes cached on result
+          expect(result.totalPages, 2);
+          expect(result.editedPagesCount, 1);
+
+          // Working dir should have been cleaned up in finally
+          final leftoverWorkDirs = tempRoot
+              .listSync()
+              .whereType<Directory>()
+              .where((d) => p.basename(d.path).startsWith('docforge_hf_work_'));
+          expect(leftoverWorkDirs, isEmpty);
+
+          final outBytes = await result.outputPdfFile!.readAsBytes();
+          final loaded = sf.PdfDocument(inputBytes: outBytes);
+          try {
+            final ext = sf.PdfTextExtractor(loaded);
+            final norm = RegExp(r'\s+');
+            final txt1 = ext
+                .extractText(startPageIndex: 0, endPageIndex: 0)
+                .replaceAll(norm, ' ');
+            final txt2 = ext
+                .extractText(startPageIndex: 1, endPageIndex: 1)
+                .replaceAll(norm, ' ');
+            expect(txt1.contains('STREAMED DOC'), isFalse);
+            expect(txt2, contains('STREAMED DOC'));
+            expect(txt2, contains('Page 2 of 2'));
+          } finally {
+            loaded.dispose();
+          }
+        } finally {
+          if (tempRoot.existsSync()) {
+            tempRoot.deleteSync(recursive: true);
+          }
+        }
+      },
+    );
+
+    test(
+      'Zero-RAM processImageFilesToDisk cleans images 1-at-a-time and streams PDF to disk',
+      () async {
+        final tempRoot = Directory.systemTemp.createTempSync('hf_img_test_');
+        try {
+          final img1File = File(p.join(tempRoot.path, 'scan1.png'));
+          final img2File = File(p.join(tempRoot.path, 'scan2.png'));
+          await img1File.writeAsBytes(_createSyntheticPagePng(), flush: true);
+          await img2File.writeAsBytes(_createSyntheticPagePng(), flush: true);
+
+          final result = await service.processImageFilesToDisk(
+            imageInputs: [
+              (path: img1File.path, widthPt: 400, heightPt: 600),
+              (path: img2File.path, widthPt: 400, heightPt: 600),
+            ],
+            workRootDir: tempRoot,
+            config: const HeaderFooterEditorConfig(
+              mode: HeaderFooterActionMode.replace,
+              topHeaderFraction: 0.1,
+              bottomFooterFraction: 0.1,
+              removeWatermark: true,
+              watermarkStrength: 0.55,
+              headerText: 'CLEANED DISK PDF',
+              footerText: 'Sheet {page}/{total}',
+            ),
+            format: HeaderFooterOutputFormat.pdf,
+          );
+
+          expect(result.outputPdfFile, isNotNull);
+          expect(await result.outputPdfFile!.exists(), isTrue);
+          expect(result.pdfBytes, isNull);
+          expect(result.totalPages, 2);
+
+          final leftoverWorkDirs = tempRoot
+              .listSync()
+              .whereType<Directory>()
+              .where(
+                (d) => p.basename(d.path).startsWith('docforge_hfi_work_'),
+              );
+          expect(leftoverWorkDirs, isEmpty);
+
+          final loaded = sf.PdfDocument(
+            inputBytes: await result.outputPdfFile!.readAsBytes(),
+          );
+          try {
+            expect(loaded.pages.count, 2);
+            final txt = sf.PdfTextExtractor(
+              loaded,
+            ).extractText().replaceAll(RegExp(r'\s+'), ' ');
+            expect(txt, contains('CLEANED DISK PDF'));
+            expect(txt, contains('Sheet 2/2'));
+          } finally {
+            loaded.dispose();
+          }
+        } finally {
+          if (tempRoot.existsSync()) {
+            tempRoot.deleteSync(recursive: true);
+          }
+        }
       },
     );
   });
