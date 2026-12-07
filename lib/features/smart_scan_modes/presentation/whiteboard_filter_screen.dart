@@ -11,6 +11,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/whiteboard_filter_service.dart';
@@ -67,6 +68,7 @@ class _WhiteboardFilterScreenState
         : (_processed?.outputBytes ?? _sourceBytes);
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('Whiteboard Anti-Glare Filter')),
       body: SafeArea(
         child: Stack(

@@ -12,6 +12,7 @@ import '../../../core/database/history_db.dart';
 import '../../../core/services/file_save_service.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/network_guard.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/ocr_translator_service.dart';
@@ -270,6 +271,7 @@ class _OcrTranslatorScreenState extends ConsumerState<OcrTranslatorScreen> {
     return Stack(
       children: [
         Scaffold(
+          bottomNavigationBar: const AdBannerFooter(),
           appBar: AppBar(
             title: const Text('OCR Text Translator'),
             actions: [

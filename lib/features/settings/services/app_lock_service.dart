@@ -80,7 +80,7 @@ class AppLockService {
 
   /// Prompts OS authentication (Biometrics or Device PIN/Passcode fallback).
   Future<({bool success, String? error})> authenticate({
-    String reason = 'Authenticate to unlock DocForge Offline',
+    String reason = 'Authenticate to unlock PDF Scanner',
   }) async {
     try {
       final authenticated = await _localAuth.authenticate(

@@ -10,6 +10,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/pdf_error_helper.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../header_footer_editor/services/header_footer_editor_service.dart';
@@ -64,6 +65,9 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
   double _topIgnoreFrac = 0.07;
   double _bottomIgnoreFrac = 0.07;
   bool _insertPageBreaks = true;
+  bool _twoColumnPrintLayout = false;
+  bool _smartParagraphReflow = true;
+  bool _compactMcqRows = true;
   bool _cleanWatermarkBeforeOcr = false;
   double _watermarkStrength = 0.55;
   List<ManualBlankBox> _manualBlankBoxes = const <ManualBlankBox>[];
@@ -105,7 +109,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
           '${p.basenameWithoutExtension(widget.initialPdfPath!)}_Word';
       WidgetsBinding.instance.addPostFrameCallback((_) => _inspectPdf());
     } else {
-      _titleCtrl.text = 'DocForge_Hindi_Word';
+      _titleCtrl.text = 'PDF_Scanner_Hindi_Word';
     }
   }
 
@@ -150,6 +154,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
     final hasSource = usingCleanedImages || _pdfPath != null;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('PDF to Hindi Word (.docx)')),
       body: SafeArea(
         child: Stack(
@@ -383,6 +388,55 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
                               onChanged: (v) =>
                                   setState(() => _insertPageBreaks = v),
                             ),
+                            const Divider(height: 20),
+                            Text(
+                              'Print Layout & Page-Saver (0.4 in Margins • 10.5pt • 1.08x)',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: const Text(
+                                '2-Column Print Layout (Save 40% Paper)',
+                              ),
+                              subtitle: const Text(
+                                'Writes tight side-by-side Word columns (<w:cols w:num="2"/>) for continuous compact printing',
+                              ),
+                              value: _twoColumnPrintLayout,
+                              onChanged: (v) => setState(() {
+                                _twoColumnPrintLayout = v;
+                                if (v) _insertPageBreaks = false;
+                              }),
+                            ),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: const Text(
+                                'Smart Paragraph Reflow (Full Page Width)',
+                              ),
+                              subtitle: const Text(
+                                'Unwraps broken PDF lines into flowing paragraphs; separates new questions, English/Hindi switch & MCQ options',
+                              ),
+                              value: _smartParagraphReflow,
+                              onChanged: (v) =>
+                                  setState(() => _smartParagraphReflow = v),
+                            ),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              title: const Text(
+                                'Compact 4-Option MCQ Row',
+                              ),
+                              subtitle: const Text(
+                                'Places short (a)–(d) options (<18 chars) on a single tab-aligned line',
+                              ),
+                              value: _compactMcqRows,
+                              onChanged: (v) =>
+                                  setState(() => _compactMcqRows = v),
+                            ),
                             if (!usingCleanedImages) ...[
                               SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -585,6 +639,9 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
         topIgnoreFraction: _topIgnoreFrac,
         bottomIgnoreFraction: _bottomIgnoreFrac,
         insertPageBreaks: _insertPageBreaks,
+        twoColumnPrintLayout: _twoColumnPrintLayout,
+        smartParagraphReflow: _smartParagraphReflow,
+        compactMcqRows: _compactMcqRows,
         cleanWatermarkBeforeOcr: _cleanWatermarkBeforeOcr,
         watermarkStrength: _watermarkStrength,
         manualBlankBoxes: _manualBlankBoxes,
@@ -636,7 +693,7 @@ class _PdfToWordScreenState extends ConsumerState<PdfToWordScreen> {
       stagingDirToClean = result.stagingDirPath;
 
       final title = _titleCtrl.text.trim().isEmpty
-          ? 'DocForge_Hindi_Word'
+          ? 'PDF_Scanner_Hindi_Word'
           : _titleCtrl.text.trim();
       final saver = ref.read(fileSaveServiceProvider);
       final HistoryRecord saved;

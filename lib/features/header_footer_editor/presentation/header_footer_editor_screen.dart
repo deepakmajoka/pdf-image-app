@@ -16,6 +16,7 @@ import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/pdf_error_helper.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
@@ -103,6 +104,7 @@ class _HeaderFooterEditorScreenState
     final showStampControls = _mode != HeaderFooterActionMode.removeOnly;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('Header & Footer Editor')),
       body: SafeArea(
         child: Stack(

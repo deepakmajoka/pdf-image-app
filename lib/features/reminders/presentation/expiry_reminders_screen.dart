@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/history_db.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/expiry_reminder_service.dart';
@@ -21,6 +22,7 @@ class ExpiryRemindersScreen extends ConsumerWidget {
     final historyAsync = ref.watch(historyListProvider);
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('Document Expiry Reminders')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _pickSavedFileAndAttach(context, ref),

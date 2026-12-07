@@ -133,7 +133,7 @@ class FileSaveService {
     if (allowGlobalGalleryAutoSave &&
         (_isAutoGalleryEnabled?.call() ?? false) &&
         _isImageExt(normalizedExt)) {
-      await Gal.putImage(copied.path, album: 'DocForge Offline');
+      await Gal.putImage(copied.path, album: 'PDF Scanner');
     }
 
     return inserted;
@@ -199,7 +199,7 @@ class FileSaveService {
         (_isAutoGalleryEnabled?.call() ?? false) &&
         _isImageExt(normalizedExt)) {
       try {
-        await Gal.putImage(finalFile.path, album: 'DocForge Offline');
+        await Gal.putImage(finalFile.path, album: 'PDF Scanner');
       } catch (_) {
         // Gallery export failure never blocks core local file save.
       }
@@ -342,7 +342,7 @@ class FileSaveService {
   Future<FileActionResult> saveImageToGallery({
     required Uint8List bytes,
     required String name,
-    String album = 'DocForge Offline',
+    String album = 'PDF Scanner',
   }) async {
     try {
       final safeName = AppFormatters.sanitizeFileName(name);

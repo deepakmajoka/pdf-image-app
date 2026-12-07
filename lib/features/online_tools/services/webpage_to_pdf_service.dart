@@ -75,7 +75,7 @@ class WebpageToPdfService {
           .get(
             uri,
             headers: const <String, String>{
-              'User-Agent': 'DocForgeOffline/1.0 ReaderMode',
+              'User-Agent': 'PDFScannerOffline/1.0 ReaderMode',
               'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
             },
           )

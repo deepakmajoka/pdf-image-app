@@ -10,6 +10,7 @@ import 'package:printing/printing.dart';
 import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/doc_to_pdf_service.dart';
 
@@ -54,6 +55,7 @@ class _DocToPdfScreenState extends ConsumerState<DocToPdfScreen> {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(
         title: const Text('Text / CSV / MD to PDF'),
         actions: [

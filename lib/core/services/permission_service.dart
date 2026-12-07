@@ -15,7 +15,7 @@ abstract final class PermissionService {
       permission: Permission.camera,
       title: 'Camera Permission Required',
       rationale:
-          'DocForge Offline needs camera access to scan documents, ID cards, and extract text locally on your device.',
+          'PDF Scanner needs camera access to scan documents, ID cards, and extract text locally on your device.',
     );
   }
 
@@ -28,7 +28,7 @@ abstract final class PermissionService {
         permission: Permission.photos,
         title: 'Photos Access Required',
         rationale:
-            'DocForge Offline needs photo library access so you can select local images for resizing, scanning, and PDF creation.',
+            'PDF Scanner needs photo library access so you can select local images for resizing, scanning, and PDF creation.',
       );
     }
     if (Platform.isAndroid) {
@@ -38,7 +38,7 @@ abstract final class PermissionService {
         permission: Permission.photos,
         title: 'Photos & Media Permission Required',
         rationale:
-            'Allow access to your device photos so DocForge Offline can import images completely offline.',
+            'Allow access to your device photos so PDF Scanner can import images completely offline.',
         allowStorageFallback: true,
       );
       return ok;

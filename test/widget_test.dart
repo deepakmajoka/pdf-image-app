@@ -27,7 +27,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('DocForge Offline'), findsOneWidget);
+    expect(find.text('PDF Scanner'), findsOneWidget);
     expect(find.text('Quick Actions'), findsOneWidget);
     expect(find.text('Recent Files'), findsOneWidget);
     await tester.drag(find.byType(RefreshIndicator), const Offset(0, -300));

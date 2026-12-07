@@ -448,6 +448,255 @@ void main() {
         }
       },
     );
+
+    test(
+      'Smart Paragraph Reflow merges broken question/translation lines across full width & breaks at question/script/option changes',
+      () {
+        const page = WordPageExtraction(
+          pageNumber: 1,
+          pageWidth: 600,
+          pageHeight: 840,
+          usedOcr: false,
+          lines: [
+            WordLineElement(
+              text: '1. Which river originates from the govern-',
+              left: 40,
+              top: 80,
+              width: 240,
+              height: 14,
+            ),
+            WordLineElement(
+              text: 'ment protected Gangotri glacier?',
+              left: 40,
+              top: 98,
+              width: 220,
+              height: 14,
+            ),
+            WordLineElement(
+              text: 'सरकार द्वारा संरक्षित गंगोत्री हिमनद से',
+              left: 40,
+              top: 118,
+              width: 230,
+              height: 14,
+            ),
+            WordLineElement(
+              text: 'कौन सी नदी निकलती है?',
+              left: 40,
+              top: 136,
+              width: 200,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '2. Second question starts cleanly.',
+              left: 40,
+              top: 158,
+              width: 220,
+              height: 14,
+            ),
+          ],
+        );
+
+        final res = service.buildDocxFromPages(
+          pages: const [page],
+          config: const PdfToWordConfig(
+            ignoreHeaderFooter: false,
+            smartParagraphReflow: true,
+          ),
+        );
+
+        final docXml = _readXmlEntry(res.docxBytes, 'word/document.xml');
+        expect(res.paragraphCount, 3);
+        expect(
+          docXml,
+          contains(
+            '1. Which river originates from the government protected Gangotri glacier?',
+          ),
+        );
+        expect(
+          docXml,
+          contains(
+            'सरकार द्वारा संरक्षित गंगोत्री हिमनद से कौन सी नदी निकलती है?',
+          ),
+        );
+        expect(docXml, contains('2. Second question starts cleanly.'));
+      },
+    );
+
+    test(
+      'Compact MCQ Options consolidates 4 short options (<18 chars) into ONE tab-spaced row while keeping long options separate',
+      () {
+        const shortPage = WordPageExtraction(
+          pageNumber: 1,
+          pageWidth: 600,
+          pageHeight: 840,
+          usedOcr: false,
+          lines: [
+            WordLineElement(
+              text: 'Q. 1. Capital of India?',
+              left: 40,
+              top: 80,
+              width: 220,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(a) New Delhi',
+              left: 40,
+              top: 105,
+              width: 110,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(b) Mumbai',
+              left: 200,
+              top: 106,
+              width: 110,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(c) Chennai',
+              left: 40,
+              top: 130,
+              width: 110,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(d) Kolkata',
+              left: 200,
+              top: 131,
+              width: 110,
+              height: 14,
+            ),
+          ],
+        );
+
+        final compactRes = service.buildDocxFromPages(
+          pages: const [shortPage],
+          config: const PdfToWordConfig(
+            ignoreHeaderFooter: false,
+            compactMcqRows: true,
+          ),
+        );
+
+        // Q.1 paragraph + 1 single combined 4-option row = 2 paragraphs total!
+        expect(compactRes.paragraphCount, 2);
+        final compactXml = _readXmlEntry(
+          compactRes.docxBytes,
+          'word/document.xml',
+        );
+        expect(compactXml, contains('(a) New Delhi'));
+        expect(compactXml, contains('(d) Kolkata'));
+        expect(
+          RegExp(r'<w:tab/>').allMatches(compactXml).length,
+          3, // 3 tabs separating 4 options on 1 row
+        );
+
+        const longPage = WordPageExtraction(
+          pageNumber: 1,
+          pageWidth: 600,
+          pageHeight: 840,
+          usedOcr: false,
+          lines: [
+            WordLineElement(
+              text: '(a) Very Long Geographical Description',
+              left: 40,
+              top: 105,
+              width: 350,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(b) Another Very Long Option Here',
+              left: 40,
+              top: 130,
+              width: 350,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(c) Third Very Long Option Text',
+              left: 40,
+              top: 155,
+              width: 350,
+              height: 14,
+            ),
+            WordLineElement(
+              text: '(d) Fourth Very Long Option Text',
+              left: 40,
+              top: 180,
+              width: 350,
+              height: 14,
+            ),
+          ],
+        );
+
+        final longRes = service.buildDocxFromPages(
+          pages: const [longPage],
+          config: const PdfToWordConfig(
+            ignoreHeaderFooter: false,
+            compactMcqRows: true,
+          ),
+        );
+        expect(longRes.paragraphCount, 4);
+      },
+    );
+
+    test(
+      'Print Layout & Page-Saver emits 0.4in (576 dxa) margins, 1.08x/3pt spacing, 10.5pt font, and <w:cols w:num="2" w:space="360"/> toggle',
+      () {
+        const page = WordPageExtraction(
+          pageNumber: 1,
+          pageWidth: 600,
+          pageHeight: 840,
+          usedOcr: false,
+          lines: [
+            WordLineElement(
+              text: '1. Sample Question',
+              left: 40,
+              top: 100,
+              width: 200,
+              height: 14,
+            ),
+          ],
+        );
+
+        final singlePrint = service.buildDocxFromPages(
+          pages: const [page],
+          config: const PdfToWordConfig(
+            ignoreHeaderFooter: false,
+            twoColumnPrintLayout: false,
+          ),
+        );
+        final singleDoc = _readXmlEntry(
+          singlePrint.docxBytes,
+          'word/document.xml',
+        );
+        final styles = _readXmlEntry(singlePrint.docxBytes, 'word/styles.xml');
+        expect(
+          singleDoc,
+          contains(
+            '<w:pgMar w:top="576" w:right="576" w:bottom="576" w:left="576"',
+          ),
+        );
+        expect(
+          singleDoc,
+          contains('<w:spacing w:after="60" w:line="259" w:lineRule="auto"/>'),
+        );
+        expect(singleDoc, contains('<w:sz w:val="21"/><w:szCs w:val="21"/>'));
+        expect(styles, contains('<w:sz w:val="21"/>'));
+        expect(singleDoc.contains('<w:cols'), isFalse);
+
+        final twoColPrint = service.buildDocxFromPages(
+          pages: const [page],
+          config: const PdfToWordConfig(
+            ignoreHeaderFooter: false,
+            twoColumnPrintLayout: true,
+          ),
+        );
+        final twoColDoc = _readXmlEntry(
+          twoColPrint.docxBytes,
+          'word/document.xml',
+        );
+        expect(twoColDoc, contains('<w:cols w:num="2" w:space="360"/>'));
+      },
+    );
   });
 
   group('PDF to Word catalog, route & widget tests', () {

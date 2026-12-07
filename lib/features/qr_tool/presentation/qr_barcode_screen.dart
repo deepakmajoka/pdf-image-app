@@ -12,6 +12,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/qr_generator_service.dart';
 
@@ -96,6 +97,7 @@ class _QrBarcodeScreenState extends ConsumerState<QrBarcodeScreen> {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('QR & Barcode Tool')),
       body: SafeArea(
         child: Stack(

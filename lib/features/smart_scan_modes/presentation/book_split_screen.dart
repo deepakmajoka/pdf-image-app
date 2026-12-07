@@ -10,6 +10,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/book_split_service.dart';
@@ -72,6 +73,7 @@ class _BookSplitScreenState extends ConsumerState<BookSplitScreen> {
     final active = _activeSpread;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('Book Split Mode (2-Page Cutter)')),
       body: SafeArea(
         child: Stack(

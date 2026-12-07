@@ -72,6 +72,7 @@ dependencies:
   network_info_plus: ^6.1.4
   flutter_contacts: ^2.1.0
   encrypt: ^5.0.3
+  google_mobile_ads: ^7.0.0
 
 dev_dependencies:
   flutter_test:

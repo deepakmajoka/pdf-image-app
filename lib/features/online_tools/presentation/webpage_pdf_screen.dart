@@ -13,6 +13,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/network_guard.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
@@ -207,6 +208,7 @@ class _WebpagePdfScreenState extends ConsumerState<WebpagePdfScreen> {
     return Stack(
       children: [
         Scaffold(
+          bottomNavigationBar: const AdBannerFooter(),
           appBar: AppBar(
             title: const Text('Webpage URL to Clean PDF'),
             actions: [
@@ -265,7 +267,7 @@ class _WebpagePdfScreenState extends ConsumerState<WebpagePdfScreen> {
                       accentColor: AppColors.imageBlue,
                       title: 'Clean Reader-Mode Web PDF',
                       subtitle:
-                          'Paste any webpage or blog URL. DocForge fetches the HTML online, removes navbars, scripts, and ad clutter, and formats a crisp multi-page PDF.',
+                          'Paste any webpage or blog URL. PDF Scanner fetches the HTML online, removes navbars, scripts, and ad clutter, and formats a crisp multi-page PDF.',
                     ),
                   ),
                 )

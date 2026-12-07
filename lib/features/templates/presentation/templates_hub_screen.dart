@@ -8,6 +8,7 @@ import '../../../core/database/history_db.dart';
 import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../../pdf_toolkit/services/signature_storage_service.dart';
@@ -267,6 +268,7 @@ class _TemplatesHubScreenState extends ConsumerState<TemplatesHubScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(
         title: const Text('Instant Document Templates'),
         bottom: TabBar(

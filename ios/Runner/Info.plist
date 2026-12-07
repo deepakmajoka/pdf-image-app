@@ -5,7 +5,7 @@
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
 		<key>CFBundleDisplayName</key>
-		<string>DocForge Offline</string>
+		<string>PDF Scanner</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>
 		<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 		<key>CFBundleInfoDictionaryVersion</key>
 		<string>6.0</string>
 		<key>CFBundleName</key>
-		<string>offlineerp</string>
+		<string>PDF Scanner, Word &amp; Editor</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>
@@ -46,17 +46,20 @@
 		<key>UIApplicationSupportsIndirectInputEvents</key>
 		<true/>
 		<key>NSCameraUsageDescription</key>
-		<string>DocForge Offline uses the camera to scan documents, ID cards, and extract text offline on your device.</string>
+		<string>PDF Scanner uses the camera to scan documents, ID cards, and extract text offline on your device.</string>
 		<key>NSPhotoLibraryUsageDescription</key>
-		<string>DocForge Offline accesses your photo library so you can import images for scanning, cropping, resizing, OCR, and PDF creation offline.</string>
+		<string>PDF Scanner accesses your photo library so you can import images for scanning, cropping, resizing, OCR, and PDF creation offline.</string>
 		<key>NSPhotoLibraryAddUsageDescription</key>
-		<string>DocForge Offline saves processed images locally to your photo library when you choose to export them.</string>
+		<string>PDF Scanner saves processed images locally to your photo library when you choose to export them.</string>
 		<key>NSFaceIDUsageDescription</key>
-		<string>DocForge Offline uses Face ID to protect your offline documents with local app lock.</string>
+		<string>PDF Scanner uses Face ID to protect your offline documents with local app lock.</string>
 		<key>NSLocalNetworkUsageDescription</key>
-		<string>DocForge Offline uses your local Wi-Fi network so you can transfer documents directly between your phone and computer offline.</string>
+		<string>PDF Scanner uses your local Wi-Fi network so you can transfer documents directly between your phone and computer offline.</string>
 		<key>NSContactsUsageDescription</key>
-		<string>DocForge Offline needs Contacts access so you can save scanned visiting cards directly to your address book offline.</string>
+		<string>PDF Scanner needs Contacts access so you can save scanned visiting cards directly to your address book offline.</string>
+		<!-- Google AdMob iOS Test App ID (replace with live AdMob App ID before App Store release). -->
+		<key>GADApplicationIdentifier</key>
+		<string>ca-app-pub-3940256099942544~1458002511</string>
 		<key>UIStatusBarHidden</key>
 		<false/>
 	</dict>

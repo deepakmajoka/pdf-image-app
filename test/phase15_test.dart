@@ -110,7 +110,7 @@ void main() {
           // 1. Web Dashboard HTML
           final homeRes = await http.get(Uri.parse('${started.url}/'));
           expect(homeRes.statusCode, 200);
-          expect(homeRes.body, contains('DocForge Offline'));
+          expect(homeRes.body, contains('PDF Scanner • Offline Wi-Fi Transfer'));
           expect(homeRes.body, contains('/api/upload'));
 
           // 2. JSON File Listing

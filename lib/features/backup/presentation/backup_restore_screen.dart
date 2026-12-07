@@ -12,6 +12,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_provider.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../../reminders/services/expiry_reminder_service.dart';
@@ -71,6 +72,7 @@ class _BackupRestoreScreenState extends ConsumerState<BackupRestoreScreen> {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('Encrypted Backup & Restore')),
       body: SafeArea(
         child: Stack(
@@ -356,7 +358,7 @@ class _BackupRestoreScreenState extends ConsumerState<BackupRestoreScreen> {
           ShareParams(
             files: [XFile(outFile.path)],
             text:
-                'DocForge Encrypted Backup (${AppFormatters.formatBytes(res.encryptedBytes.length)})',
+                'PDF Scanner Encrypted Backup (${AppFormatters.formatBytes(res.encryptedBytes.length)})',
           ),
         );
       } else {

@@ -13,6 +13,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/network_guard.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
@@ -243,6 +244,7 @@ class _OfficeConverterScreenState extends ConsumerState<OfficeConverterScreen> {
     return Stack(
       children: [
         Scaffold(
+          bottomNavigationBar: const AdBannerFooter(),
           appBar: AppBar(
             title: const Text('Office ↔ PDF Converter'),
             actions: [
@@ -296,13 +298,32 @@ class _OfficeConverterScreenState extends ConsumerState<OfficeConverterScreen> {
                         const SizedBox(height: 10),
                         DropdownButtonFormField<OfficeConvertBackend>(
                           initialValue: _backend,
+                          isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Backend Service',
                             isDense: true,
                           ),
+                          selectedItemBuilder: (context) => [
+                            for (final b in OfficeConvertBackend.values)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  b.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
                           items: [
                             for (final b in OfficeConvertBackend.values)
-                              DropdownMenuItem(value: b, child: Text(b.label)),
+                              DropdownMenuItem(
+                                value: b,
+                                child: Text(
+                                  b.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                           ],
                           onChanged: (v) {
                             if (v == null) return;

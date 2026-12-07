@@ -11,6 +11,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/photo_resizer_service.dart';
 
@@ -93,6 +94,7 @@ class _PhotoResizerScreenState extends ConsumerState<PhotoResizerScreen> {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(
         title: const Text('KB / MB Photo Resizer'),
         actions: [

@@ -75,9 +75,13 @@ class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
             const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('DocForge Offline'),
                 Text(
-                  '100% On-Device Workspace',
+                  'PDF Scanner',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  'Word, Editor & Offline Tools',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
                 ),
               ],

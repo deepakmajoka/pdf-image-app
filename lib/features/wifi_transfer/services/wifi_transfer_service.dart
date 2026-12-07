@@ -566,7 +566,7 @@ class WifiTransferService {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DocForge Offline • Local Wi-Fi Transfer</title>
+  <title>PDF Scanner • Offline Wi-Fi Transfer</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -715,7 +715,7 @@ class WifiTransferService {
   <div class="wrap">
     <div class="hero">
       <div>
-        <h1>DocForge Offline • Wi-Fi Transfer</h1>
+        <h1>PDF Scanner • Offline Wi-Fi Transfer</h1>
         <p>100% local LAN/hotspot transfer — zero cloud servers, nothing leaves your Wi-Fi.</p>
       </div>
       <div class="pill">$safeUrl</div>
@@ -819,7 +819,7 @@ class WifiTransferService {
         });
         if (res.ok) okCount++;
       }
-      status.textContent = `Uploaded \${okCount} of \${files.length} file(s) to phone DocForge History.`;
+      status.textContent = `Uploaded \${okCount} of \${files.length} file(s) to phone PDF Scanner History.`;
       await loadFiles();
     }
 

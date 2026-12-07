@@ -70,7 +70,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('DocForge Offline Locked'), findsOneWidget);
+    expect(find.text('PDF Scanner Locked'), findsOneWidget);
     expect(find.text('Unlock Now'), findsOneWidget);
   });
 

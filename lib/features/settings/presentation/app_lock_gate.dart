@@ -70,7 +70,7 @@ class _AppLockGateState extends ConsumerState<AppLockGate> {
                         ),
                         const SizedBox(height: 22),
                         Text(
-                          'DocForge Offline Locked',
+                          'PDF Scanner Locked',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.headlineSmall?.copyWith(
                             fontWeight: FontWeight.w800,

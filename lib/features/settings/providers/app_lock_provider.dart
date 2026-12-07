@@ -131,7 +131,7 @@ class AppLockNotifier extends Notifier<AppLockState> {
     state = state.copyWith(isAuthenticating: true, clearError: true);
 
     final auth = await service.authenticate(
-      reason: 'Unlock DocForge Offline',
+      reason: 'Unlock PDF Scanner',
     );
     state = state.copyWith(
       isLocked: !auth.success,

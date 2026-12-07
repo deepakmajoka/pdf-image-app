@@ -11,6 +11,7 @@ import '../../../core/database/history_db.dart';
 import '../../../core/services/file_save_service.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/business_card_service.dart';
@@ -58,6 +59,7 @@ class _BusinessCardScreenState extends ConsumerState<BusinessCardScreen> {
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(title: const Text('Visiting Card Scanner')),
       body: SafeArea(
         child: Stack(

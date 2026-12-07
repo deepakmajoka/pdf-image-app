@@ -165,7 +165,7 @@ class BackupService {
 
     return BackupExportResult(
       encryptedBytes: encryptedBytes,
-      suggestedFileName: 'DocForge_Backup_$stamp.dfbak',
+      suggestedFileName: 'PDF_Scanner_Backup_$stamp.dfbak',
       fileCount: files.length,
       historyCount: historyCount,
       reminderCount: reminderCount,

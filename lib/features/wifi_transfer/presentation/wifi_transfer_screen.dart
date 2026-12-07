@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/wifi_transfer_service.dart';
 
@@ -126,6 +127,7 @@ class _WifiTransferScreenState extends ConsumerState<WifiTransferScreen> {
     final isLoopback = _deviceIp == '127.0.0.1';
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(
         title: const Text('Wi-Fi File Transfer'),
         actions: [
@@ -341,7 +343,7 @@ class _WifiTransferScreenState extends ConsumerState<WifiTransferScreen> {
                     const SizedBox(height: 10),
                     if (_events.isEmpty)
                       Text(
-                        'Waiting for browser activity. You can view & download saved PDFs/Images on PC, or drag & drop files from your PC straight into DocForge History.',
+                        'Waiting for browser activity. You can view & download saved PDFs/Images on PC, or drag & drop files from your PC straight into PDF Scanner History.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurface.withValues(alpha: 0.72),
                         ),

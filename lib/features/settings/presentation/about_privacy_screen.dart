@@ -62,7 +62,7 @@ class AboutPrivacyScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'DocForge Offline',
+                            'PDF Scanner, Word & Editor',
                             style: theme.textTheme.titleLarge?.copyWith(
                               fontWeight: FontWeight.w800,
                             ),

@@ -14,6 +14,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/empty_state_view.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
@@ -414,6 +415,7 @@ class _BgRemoverScreenState extends ConsumerState<BgRemoverScreen> {
     return Stack(
       children: [
         Scaffold(
+          bottomNavigationBar: const AdBannerFooter(),
           appBar: AppBar(
             title: const Text('Offline BG Remover'),
             actions: [

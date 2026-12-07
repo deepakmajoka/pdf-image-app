@@ -12,6 +12,7 @@ import '../../../core/services/file_save_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/pdf_error_helper.dart';
+import '../../../core/widgets/ad_banner_footer.dart';
 import '../../../core/widgets/progress_overlay.dart';
 import '../../home/providers/history_provider.dart';
 import '../services/pdf_toolkit_service.dart';
@@ -108,6 +109,7 @@ class _PdfSignWatermarkScreenState
     final colorScheme = theme.colorScheme;
 
     return Scaffold(
+      bottomNavigationBar: const AdBannerFooter(),
       appBar: AppBar(
         title: Text(
           _activeTab == PdfOverlayTab.eSign ? 'E-Sign PDF' : 'Watermark PDF',

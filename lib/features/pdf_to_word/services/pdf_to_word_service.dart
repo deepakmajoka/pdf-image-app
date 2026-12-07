@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
-import 'package:archive/archive_io.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -15,6 +14,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 import '../../../core/utils/pdf_error_helper.dart';
 import '../../header_footer_editor/services/header_footer_editor_service.dart';
+import 'docx_builder.dart';
 
 /// Column layout reconstruction strategy for Word export.
 enum WordColumnMode {
@@ -116,7 +116,13 @@ class PdfToWordConfig {
     this.yTolerancePx = 6.0,
     this.primaryFontName = 'Noto Sans Devanagari',
     this.complexScriptFontName = 'Mangal',
-    this.fontSizeHalfPoints = 22,
+    this.fontSizeHalfPoints = DocxBuilder.compactFontSizeHalfPoints,
+    this.marginTwips = DocxBuilder.narrowMarginTwips,
+    this.lineSpacing240ths = DocxBuilder.compactLineSpacing,
+    this.paragraphAfterTwips = DocxBuilder.compactAfterTwips,
+    this.twoColumnPrintLayout = false,
+    this.smartParagraphReflow = true,
+    this.compactMcqRows = true,
     this.manualBlankBoxes = const <ManualBlankBox>[],
   });
 
@@ -131,7 +137,27 @@ class PdfToWordConfig {
   final double yTolerancePx;
   final String primaryFontName;
   final String complexScriptFontName;
+
+  /// Body font size in half-points (`21` = 10.5pt compact print default).
   final int fontSizeHalfPoints;
+
+  /// Page margins in twips / dxa (`576` = 0.4 in narrow print margins).
+  final int marginTwips;
+
+  /// Line spacing in 240ths of a line (`259` = 1.08x compact line height).
+  final int lineSpacing240ths;
+
+  /// Paragraph space after in twips (`60` = 3pt).
+  final int paragraphAfterTwips;
+
+  /// Writes `<w:cols w:num="2" w:space="360"/>` in `<w:sectPr>` to save ~40% paper.
+  final bool twoColumnPrintLayout;
+
+  /// Unwraps broken PDF lines into continuous flowing paragraphs per question/script.
+  final bool smartParagraphReflow;
+
+  /// Packs 4 short `(a)... (b)... (c)... (d)...` options (<18 chars) on 1 tab row.
+  final bool compactMcqRows;
   final List<ManualBlankBox> manualBlankBoxes;
 }
 
@@ -181,7 +207,6 @@ class PdfToWordService {
     : _ocrRecognizer = ocrRecognizer ?? _defaultDevanagariOcr;
 
   static const int _maxOcrDimension = 2480;
-  static const int _printableA4WidthTwips = 10466; // 11906 - (720 * 2)
   static const int _digitalWindowSize = 15;
 
   final WordOcrRecognizer _ocrRecognizer;
@@ -194,6 +219,10 @@ class PdfToWordService {
   static final RegExp _mcqOptionMarkerRegex = RegExp(
     r'(?:^|\s)(\([A-Da-d1-4कखगघ]\)|[A-Da-d][\.\)])\s*',
   );
+  static final RegExp _leadingOptionRegex = RegExp(
+    r'^(?:\(([A-Da-d1-4कखगघ])\)|([A-Da-dकखगघ])[\.\)])\s*',
+  );
+  static final RegExp _latinCharRegex = RegExp(r'[A-Za-z]');
   static final RegExp _krutiDevPatternRegex = RegExp(
     r"(iz'u|mÙkj|Hkkjr|fdlh|;fn|[A-Za-z][';~^\\][A-Za-z])",
   );
@@ -731,7 +760,7 @@ class PdfToWordService {
       if (previewBuf.length < 1800) {
         previewBuf.writeln(para.plainText);
       }
-      sink.writeln(_paragraphToOoxml(para, config: config));
+      sink.writeln(DocxBuilder.paragraphToOoxml(para, config: config));
     }
 
     if (config.insertPageBreaks && !isLastPage) {
@@ -750,13 +779,13 @@ class PdfToWordService {
     final documentXmlFile = File(p.join(workDir.path, 'word_document.xml'));
     final docSink = documentXmlFile.openWrite(encoding: utf8);
     try {
-      docSink.write(_documentXmlHeader);
+      docSink.write(DocxBuilder.documentXmlHeader);
       if (totalParagraphs > 0 && await bodyFile.exists()) {
         await docSink.addStream(bodyFile.openRead());
       } else {
-        docSink.writeln(_emptyFallbackParagraphXml);
+        docSink.writeln(DocxBuilder.emptyFallbackParagraphXml);
       }
-      docSink.write(_documentXmlFooter);
+      docSink.write(DocxBuilder.buildDocumentXmlFooter(config));
       await docSink.flush();
     } finally {
       await docSink.close();
@@ -768,16 +797,13 @@ class PdfToWordService {
       } catch (_) {}
     }
 
-    final stylesXml = _buildStylesXml(config: config);
+    final stylesXml = DocxBuilder.buildStylesXml(config);
     final docXmlPath = documentXmlFile.path;
     await Isolate.run(
-      () => _packDocxWithZipFileEncoderSync(
+      () => DocxBuilder.packDocxWithZipFileEncoderSync(
         outputDocxPath: outputDocxPath,
         documentXmlFilePath: docXmlPath,
         stylesXml: stylesXml,
-        contentTypesXml: _contentTypesXml,
-        rootRelsXml: _rootRelsXml,
-        documentRelsXml: _documentRelsXml,
       ),
     );
   }
@@ -1029,6 +1055,7 @@ class PdfToWordService {
         pageWidth: pageW,
         yTolerance: scaledTolerance,
         columnIndex: 0,
+        config: config,
       );
     }
 
@@ -1050,12 +1077,14 @@ class PdfToWordService {
         pageWidth: pageW,
         yTolerance: scaledTolerance,
         columnIndex: 0,
+        config: config,
       ),
       ..._buildOrderedColumnParagraphs(
         lines: rightCol,
         pageWidth: pageW,
         yTolerance: scaledTolerance,
         columnIndex: 1,
+        config: config,
       ),
     ];
   }
@@ -1065,6 +1094,7 @@ class PdfToWordService {
     required double pageWidth,
     required double yTolerance,
     required int columnIndex,
+    required PdfToWordConfig config,
   }) {
     if (lines.isEmpty) return const <ReconstructedWordParagraph>[];
 
@@ -1092,7 +1122,7 @@ class PdfToWordService {
     }
     rows.add(currentRow);
 
-    final paragraphs = <ReconstructedWordParagraph>[];
+    final visualRows = <_VisualRow>[];
     for (final row in rows) {
       row.sort((a, b) => a.left.compareTo(b.left));
       final segments = _mergeRowIntoTabSegments(
@@ -1101,25 +1131,280 @@ class PdfToWordService {
       );
       if (segments.isEmpty) continue;
 
-      final combinedRowText = segments.map((s) => s.text).join(' ').trim();
-      final isBoldRow = isQuestionOrAnswerPrefix(combinedRowText);
-      paragraphs.add(
-        ReconstructedWordParagraph(
-          segments: segments
-              .map(
-                (s) => WordRowSegment(
-                  text: s.text,
-                  relativeLeft: s.relativeLeft,
-                  isBold: isBoldRow || isQuestionOrAnswerPrefix(s.text),
-                ),
-              )
-              .toList(growable: false),
-          isBoldParagraph: isBoldRow,
-          columnIndex: columnIndex,
+      var minTop = row.first.top;
+      var maxBottom = row.first.top + row.first.height;
+      var maxH = row.first.height;
+      for (var i = 1; i < row.length; i++) {
+        minTop = math.min(minTop, row[i].top);
+        maxBottom = math.max(maxBottom, row[i].top + row[i].height);
+        maxH = math.max(maxH, row[i].height);
+      }
+
+      visualRows.add(
+        _VisualRow(
+          segments: segments,
+          topY: minTop,
+          bottomY: maxBottom,
+          lineHeight: math.max(8.0, maxH),
         ),
       );
     }
-    return paragraphs;
+
+    final reflowed = config.smartParagraphReflow
+        ? _reflowVisualRows(visualRows, columnIndex: columnIndex)
+        : visualRows
+              .map(
+                (vr) => _toWordParagraph(
+                  vr.segments,
+                  columnIndex: columnIndex,
+                ),
+              )
+              .toList(growable: false);
+
+    if (!config.compactMcqRows) return reflowed;
+    return _consolidateCompactMcqOptions(reflowed, columnIndex: columnIndex);
+  }
+
+  static ReconstructedWordParagraph _toWordParagraph(
+    List<WordRowSegment> segments, {
+    required int columnIndex,
+  }) {
+    final combined = segments.map((s) => s.text).join(' ').trim();
+    final isBoldRow = isQuestionOrAnswerPrefix(combined);
+    return ReconstructedWordParagraph(
+      segments: segments
+          .map(
+            (s) => WordRowSegment(
+              text: s.text,
+              relativeLeft: s.relativeLeft,
+              isBold: isBoldRow || isQuestionOrAnswerPrefix(s.text),
+            ),
+          )
+          .toList(growable: false),
+      isBoldParagraph: isBoldRow,
+      columnIndex: columnIndex,
+    );
+  }
+
+  /// Unwraps broken PDF lines into continuous flowing Word paragraphs, starting
+  /// a new paragraph only at question boundaries (`1.`, `Q.`, `प्रश्न`), script
+  /// boundaries (English <-> Hindi Devanagari), MCQ options (`(a)-(d)`), multi-
+  /// column rows, or large vertical paragraph breaks.
+  static List<ReconstructedWordParagraph> _reflowVisualRows(
+    List<_VisualRow> visualRows, {
+    required int columnIndex,
+  }) {
+    if (visualRows.isEmpty) return const <ReconstructedWordParagraph>[];
+
+    final out = <ReconstructedWordParagraph>[];
+    String? activeText;
+    double activeLeft = 0.0;
+    double activeBottomY = 0.0;
+    double activeLineH = 12.0;
+    _DetectedScript activeScript = _DetectedScript.neutral;
+
+    void flushActive() {
+      final text = activeText?.trim();
+      if (text == null || text.isEmpty) return;
+      out.add(
+        _toWordParagraph(
+          <WordRowSegment>[
+            WordRowSegment(text: text, relativeLeft: activeLeft),
+          ],
+          columnIndex: columnIndex,
+        ),
+      );
+      activeText = null;
+      activeScript = _DetectedScript.neutral;
+    }
+
+    for (final row in visualRows) {
+      if (row.segments.length > 1) {
+        flushActive();
+        out.add(_toWordParagraph(row.segments, columnIndex: columnIndex));
+        continue;
+      }
+
+      final seg = row.segments.first;
+      final rowText = seg.text.trim();
+      if (rowText.isEmpty) continue;
+      final rowScript = _dominantScript(rowText);
+
+      if (activeText == null) {
+        activeText = rowText;
+        activeLeft = seg.relativeLeft;
+        activeBottomY = row.bottomY;
+        activeLineH = row.lineHeight;
+        activeScript = rowScript;
+        continue;
+      }
+
+      final prevText = activeText!.trim();
+      final gapY = row.topY - activeBottomY;
+      final scriptSwitched =
+          activeScript != _DetectedScript.neutral &&
+          rowScript != _DetectedScript.neutral &&
+          activeScript != rowScript;
+      final startsNewQuestionOrAnswer = isQuestionOrAnswerPrefix(rowText);
+      final startsOption = _parseLeadingOption(rowText) != null;
+      final endsWithSentenceBoundary =
+          prevText.endsWith('.') ||
+          prevText.endsWith('?') ||
+          prevText.endsWith('।') ||
+          prevText.endsWith(':');
+      final hasLargeParagraphGap =
+          gapY > math.max(activeLineH, row.lineHeight) * 2.0 ||
+          (endsWithSentenceBoundary &&
+              gapY > math.max(activeLineH, row.lineHeight) * 1.15);
+
+      if (startsNewQuestionOrAnswer ||
+          startsOption ||
+          scriptSwitched ||
+          hasLargeParagraphGap) {
+        flushActive();
+        activeText = rowText;
+        activeLeft = seg.relativeLeft;
+        activeBottomY = row.bottomY;
+        activeLineH = row.lineHeight;
+        activeScript = rowScript;
+      } else {
+        activeText = _joinFlowingLines(prevText, rowText);
+        activeBottomY = math.max(activeBottomY, row.bottomY);
+        activeLineH = (activeLineH + row.lineHeight) * 0.5;
+        if (activeScript == _DetectedScript.neutral &&
+            rowScript != _DetectedScript.neutral) {
+          activeScript = rowScript;
+        }
+      }
+    }
+
+    flushActive();
+    return out;
+  }
+
+  static String _joinFlowingLines(String prev, String next) {
+    if (prev.length >= 2 &&
+        prev.endsWith('-') &&
+        _latinCharRegex.hasMatch(prev[prev.length - 2]) &&
+        RegExp(r'^[a-z]').hasMatch(next)) {
+      return '${prev.substring(0, prev.length - 1)}$next';
+    }
+    return '$prev $next';
+  }
+
+  static _DetectedScript _dominantScript(String text) {
+    final devCount = _devanagariCharRegex.allMatches(text).length;
+    final latCount = _latinCharRegex.allMatches(text).length;
+    if (devCount == 0 && latCount == 0) return _DetectedScript.neutral;
+    if (devCount > 0 && devCount >= latCount) return _DetectedScript.devanagari;
+    if (devCount >= 3 && latCount < 4) return _DetectedScript.devanagari;
+    return _DetectedScript.latin;
+  }
+
+  static ({int family, int slot})? _parseLeadingOption(String text) {
+    final match = _leadingOptionRegex.firstMatch(text.trim());
+    if (match == null) return null;
+    final token = (match.group(1) ?? match.group(2) ?? '').trim();
+    if (token.isEmpty) return null;
+    final lower = token.toLowerCase();
+    return switch (lower) {
+      'a' => (family: 1, slot: 0),
+      'b' => (family: 1, slot: 1),
+      'c' => (family: 1, slot: 2),
+      'd' => (family: 1, slot: 3),
+      '1' => (family: 2, slot: 0),
+      '2' => (family: 2, slot: 1),
+      '3' => (family: 2, slot: 2),
+      '4' => (family: 2, slot: 3),
+      'क' => (family: 3, slot: 0),
+      'ख' => (family: 3, slot: 1),
+      'ग' => (family: 3, slot: 2),
+      'घ' => (family: 3, slot: 3),
+      _ => null,
+    };
+  }
+
+  /// Consolidates 4 short consecutive MCQ options `(a) ... (b) ... (c) ... (d) ...`
+  /// (each under 18 chars) from 2–4 vertical lines into ONE single tab-spaced row.
+  static List<ReconstructedWordParagraph> _consolidateCompactMcqOptions(
+    List<ReconstructedWordParagraph> paragraphs, {
+    required int columnIndex,
+  }) {
+    if (paragraphs.length < 2) {
+      // Even a single paragraph that already holds 4 short inline options keeps tight spacing.
+      return paragraphs;
+    }
+
+    final out = <ReconstructedWordParagraph>[];
+    var i = 0;
+    while (i < paragraphs.length) {
+      final first = paragraphs[i];
+      if (first.segments.isEmpty) {
+        out.add(first);
+        i++;
+        continue;
+      }
+
+      final firstOpt = _parseLeadingOption(first.segments.first.text);
+      if (firstOpt == null || firstOpt.slot != 0) {
+        out.add(first);
+        i++;
+        continue;
+      }
+
+      final family = firstOpt.family;
+      final collected = <WordRowSegment>[];
+      var expectedSlot = 0;
+      var consumed = 0;
+      var allShort = true;
+
+      for (var k = i; k < paragraphs.length && collected.length < 4; k++) {
+        final cand = paragraphs[k];
+        if (cand.segments.isEmpty) break;
+
+        var validCand = true;
+        for (final seg in cand.segments) {
+          final txt = seg.text.trim();
+          final parsed = _parseLeadingOption(txt);
+          if (parsed == null ||
+              parsed.family != family ||
+              parsed.slot != expectedSlot ||
+              txt.length >= 18) {
+            validCand = false;
+            allShort = false;
+            break;
+          }
+          collected.add(seg);
+          expectedSlot++;
+        }
+
+        if (!validCand) break;
+        consumed++;
+      }
+
+      if (allShort && collected.length == 4 && consumed >= 2) {
+        final compactSegs = <WordRowSegment>[
+          for (var idx = 0; idx < 4; idx++)
+            WordRowSegment(
+              text: collected[idx].text.trim(),
+              relativeLeft: idx * 0.25,
+            ),
+        ];
+        out.add(
+          ReconstructedWordParagraph(
+            segments: compactSegs,
+            isBoldParagraph: false,
+            columnIndex: columnIndex,
+          ),
+        );
+        i += consumed;
+        continue;
+      }
+
+      out.add(first);
+      i++;
+    }
+    return out;
   }
 
   static List<WordRowSegment> _mergeRowIntoTabSegments({
@@ -1248,7 +1533,7 @@ class PdfToWordService {
         if (previewBuf.length < 1800) {
           previewBuf.writeln(para.plainText);
         }
-        bodyXml.writeln(_paragraphToOoxml(para, config: config));
+        bodyXml.writeln(DocxBuilder.paragraphToOoxml(para, config: config));
       }
 
       // Page-by-page isolation: insert explicit Word page break after every page
@@ -1261,25 +1546,16 @@ class PdfToWordService {
     }
 
     if (totalParagraphs == 0) {
-      bodyXml.writeln(
-        '<w:p><w:r><w:t xml:space="preserve">(No extractable text found on the selected PDF pages.)</w:t></w:r></w:p>',
-      );
+      bodyXml.writeln(DocxBuilder.emptyFallbackParagraphXml);
     }
 
-    final documentXml = _buildDocumentXml(bodyXml.toString(), config: config);
-    final stylesXml = _buildStylesXml(config: config);
-
-    final archive = Archive()
-      ..addFile(_utf8File('[Content_Types].xml', _contentTypesXml))
-      ..addFile(_utf8File('_rels/.rels', _rootRelsXml))
-      ..addFile(_utf8File('word/_rels/document.xml.rels', _documentRelsXml))
-      ..addFile(_utf8File('word/styles.xml', stylesXml))
-      ..addFile(_utf8File('word/document.xml', documentXml));
-
-    final encoded = ZipEncoder().encode(archive);
+    final encoded = DocxBuilder.buildDocxBytesFromBodyXml(
+      bodyXml.toString(),
+      config: config,
+    );
 
     return PdfToWordResult(
-      docxBytes: Uint8List.fromList(encoded),
+      docxBytes: encoded,
       pageCount: pages.length,
       paragraphCount: totalParagraphs,
       ocrPageCount: ocrPages,
@@ -1287,151 +1563,6 @@ class PdfToWordService {
       boldQuestionCount: boldQuestions,
       previewText: previewBuf.toString().trim(),
     );
-  }
-
-  String _paragraphToOoxml(
-    ReconstructedWordParagraph para, {
-    required PdfToWordConfig config,
-  }) {
-    final buf = StringBuffer('<w:p><w:pPr>');
-    buf.write('<w:pStyle w:val="Normal"/>');
-    buf.write('<w:spacing w:after="90" w:line="276" w:lineRule="auto"/>');
-
-    if (para.segments.length > 1) {
-      buf.write('<w:tabs>');
-      for (var i = 1; i < para.segments.length; i++) {
-        final tabTwips = (para.segments[i].relativeLeft * _printableA4WidthTwips)
-            .round()
-            .clamp(720, _printableA4WidthTwips - 360);
-        buf.write('<w:tab w:val="left" w:pos="$tabTwips"/>');
-      }
-      buf.write('</w:tabs>');
-    }
-    buf.write('</w:pPr>');
-
-    final fontEsc = _xmlEscape(config.primaryFontName);
-    final csFontEsc = _xmlEscape(config.complexScriptFontName);
-    final sz = config.fontSizeHalfPoints.clamp(14, 48);
-
-    for (var i = 0; i < para.segments.length; i++) {
-      final seg = para.segments[i];
-      if (i > 0) {
-        buf.write('<w:r><w:tab/></w:r>');
-      }
-      buf.write('<w:r><w:rPr>');
-      buf.write(
-        '<w:rFonts w:ascii="$fontEsc" w:hAnsi="$fontEsc" w:cs="$csFontEsc" w:eastAsia="$fontEsc"/>',
-      );
-      if (seg.isBold || para.isBoldParagraph) {
-        // Both <w:b/> and <w:bCs/> are required so Devanagari complex script bolds in MS Word.
-        buf.write('<w:b/><w:bCs/>');
-      }
-      buf.write('<w:sz w:val="$sz"/><w:szCs w:val="$sz"/>');
-      buf.write('</w:rPr>');
-      buf.write('<w:t xml:space="preserve">${_xmlEscape(seg.text)}</w:t>');
-      buf.write('</w:r>');
-    }
-    buf.write('</w:p>');
-    return buf.toString();
-  }
-
-  static const String _documentXmlHeader =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
-      '  <w:body>\n';
-
-  static const String _documentXmlFooter =
-      '\n    <w:sectPr>\n'
-      '      <w:pgSz w:w="11906" w:h="16838"/>\n'
-      '      <w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>\n'
-      '    </w:sectPr>\n'
-      '  </w:body>\n'
-      '</w:document>';
-
-  static const String _emptyFallbackParagraphXml =
-      '<w:p><w:r><w:t xml:space="preserve">(No extractable text found on the selected PDF pages.)</w:t></w:r></w:p>';
-
-  static String _buildDocumentXml(
-    String bodyInnerXml, {
-    required PdfToWordConfig config,
-  }) {
-    return '$_documentXmlHeader$bodyInnerXml$_documentXmlFooter';
-  }
-
-  static String _buildStylesXml({required PdfToWordConfig config}) {
-    final fontEsc = _xmlEscape(config.primaryFontName);
-    final csFontEsc = _xmlEscape(config.complexScriptFontName);
-    final sz = config.fontSizeHalfPoints.clamp(14, 48);
-    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:docDefaults>
-    <w:rPrDefault>
-      <w:rPr>
-        <w:rFonts w:ascii="$fontEsc" w:hAnsi="$fontEsc" w:cs="$csFontEsc" w:eastAsia="$fontEsc"/>
-        <w:sz w:val="$sz"/>
-        <w:szCs w:val="$sz"/>
-        <w:lang w:val="hi-IN"/>
-      </w:rPr>
-    </w:rPrDefault>
-    <w:pPrDefault>
-      <w:pPr>
-        <w:spacing w:after="90" w:line="276" w:lineRule="auto"/>
-      </w:pPr>
-    </w:pPrDefault>
-  </w:docDefaults>
-  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
-    <w:name w:val="Normal"/>
-    <w:qFormat/>
-  </w:style>
-</w:styles>''';
-  }
-
-  static const String _contentTypesXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
-</Types>''';
-
-  static const String _rootRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-</Relationships>''';
-
-  static const String _documentRelsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>''';
-
-  static ArchiveFile _utf8File(String name, String xml) {
-    final bytes = Uint8List.fromList(utf8.encode(xml));
-    return ArchiveFile(name, bytes.length, bytes);
-  }
-
-  static String _xmlEscape(String input) {
-    final buf = StringBuffer();
-    for (final rune in input.runes) {
-      // Strip illegal XML 1.0 control characters while preserving tabs/newlines & full UTF-8 Unicode.
-      if (rune < 0x20 && rune != 0x09 && rune != 0x0A && rune != 0x0D) {
-        continue;
-      }
-      switch (rune) {
-        case 0x26:
-          buf.write('&amp;');
-        case 0x3C:
-          buf.write('&lt;');
-        case 0x3E:
-          buf.write('&gt;');
-        case 0x22:
-          buf.write('&quot;');
-        case 0x27:
-          buf.write('&apos;');
-        default:
-          buf.writeCharCode(rune);
-      }
-    }
-    return buf.toString();
   }
 
   Future<int> _getPdfPageCountSafe(String pdfPath) async {
@@ -1524,6 +1655,22 @@ final pdfToWordServiceProvider = Provider<PdfToWordService>(
   (ref) => PdfToWordService(),
 );
 
+enum _DetectedScript { neutral, latin, devanagari }
+
+class _VisualRow {
+  const _VisualRow({
+    required this.segments,
+    required this.topY,
+    required this.bottomY,
+    required this.lineHeight,
+  });
+
+  final List<WordRowSegment> segments;
+  final double topY;
+  final double bottomY;
+  final double lineHeight;
+}
+
 int _getDigitalPdfPageCountSync(String pdfPath) {
   final raw = File(pdfPath).readAsBytesSync();
   final doc = sf.PdfDocument(inputBytes: raw);
@@ -1582,41 +1729,5 @@ List<WordPageExtraction> _extractDigitalWindowSync({
     return out;
   } finally {
     doc.dispose();
-  }
-}
-
-void _packDocxWithZipFileEncoderSync({
-  required String outputDocxPath,
-  required String documentXmlFilePath,
-  required String stylesXml,
-  required String contentTypesXml,
-  required String rootRelsXml,
-  required String documentRelsXml,
-}) {
-  final outFile = File(outputDocxPath);
-  if (!outFile.parent.existsSync()) {
-    outFile.parent.createSync(recursive: true);
-  }
-  final encoder = ZipFileEncoder();
-  encoder.create(outputDocxPath);
-  try {
-    encoder.addArchiveFile(
-      PdfToWordService._utf8File('[Content_Types].xml', contentTypesXml),
-    );
-    encoder.addArchiveFile(
-      PdfToWordService._utf8File('_rels/.rels', rootRelsXml),
-    );
-    encoder.addArchiveFile(
-      PdfToWordService._utf8File(
-        'word/_rels/document.xml.rels',
-        documentRelsXml,
-      ),
-    );
-    encoder.addArchiveFile(
-      PdfToWordService._utf8File('word/styles.xml', stylesXml),
-    );
-    encoder.addFileSync(File(documentXmlFilePath), 'word/document.xml');
-  } finally {
-    encoder.closeSync();
   }
 }

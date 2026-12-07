@@ -23,7 +23,7 @@
         android:required="false" />
 
     <application
-        android:label="DocForge Offline"
+        android:label="PDF Scanner"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -69,6 +69,11 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+
+        <!-- Google AdMob App ID (Official Google Test App ID; replace with live AdMob App ID before Play Store production rollout). -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

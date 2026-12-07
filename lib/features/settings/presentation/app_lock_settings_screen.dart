@@ -133,7 +133,8 @@ class AppLockSettingsScreen extends ConsumerWidget {
                       final res = await ref
                           .read(appLockServiceProvider)
                           .authenticate(
-                            reason: 'Testing local authentication for DocForge',
+                            reason:
+                                'Testing local authentication for PDF Scanner',
                           );
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
